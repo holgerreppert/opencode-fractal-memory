@@ -43,8 +43,8 @@ export function createLearnTool(store: MemoryStore, client?: SessionApi | undefi
 MODES:
   reflect           — Analyze a session to create lesson nodes from failures. RUN WHEN SESSION ENDS
   distill           — Extract actionable rules from lesson nodes. ALWAYS RUN AFTER REFLECT
-  verify            — Certify that a memory node's information is correct (boosts confidence)
-  rate              — Rate a node's usefulness (helps retrieval quality)
+  verify            — Certify that a memory node's information is correct (boosts confidence). Args: id OR label (node_id is NOT accepted)
+  rate              — Rate a node's usefulness (helps retrieval quality). Args: id OR label + helpful=true|false
   stats             — Fractal memory statistics (nodes per level, compression ratios)
   dashboard         — Visual overview: top nodes, type distribution, compression health
   temporal_edges    — Explore conversation flow (NEXT/DURING_SESSION edges)
@@ -61,9 +61,9 @@ TIP: learn(mode="dashboard") WEEKLY — catch problems before they compound.`,
     args: {
       mode: tool.schema.enum(["reflect", "distill", "verify", "rate", "stats", "dashboard", "temporal_edges", "extract_patterns", "injection_stats", "injection_feedback"]).describe("Which learning/quality operation to perform"),
 
-      scope: tool.schema.enum(["all", "global", "project"]).optional(),
-      id: tool.schema.string().optional(),
-      label: tool.schema.string().optional(),
+      scope: tool.schema.enum(["all", "global", "project"]).optional().describe("Scope for verify/rate (default project) — separate from the label"),
+      id: tool.schema.string().optional().describe("Node UUID — for verify/rate the node is identified by id OR label (node_id is NOT accepted)"),
+      label: tool.schema.string().optional().describe("Exact label as stored (e.g. rule:mandatory:memory) — do NOT prepend project:/global:"),
       project_name: tool.schema.string().optional(),
 
       reflect: tool.schema.boolean().optional(),
@@ -93,7 +93,14 @@ TIP: learn(mode="dashboard") WEEKLY — catch problems before they compound.`,
       if (!handler) {
         return `Unknown mode: ${mode}. Available modes: ${Object.keys(handlers).join(", ")}`;
       }
-      const result = await handler.execute(args, ctx);
+      // Forgiving: verify/rate identify the node by id OR label, but agents
+      // keep passing node_id (from other tools' arg names) or nothing at all.
+      // Map node_id → id so the call still resolves.
+      const effectiveArgs =
+        (mode === "verify" || mode === "rate") && !args.id && !args.label && args.node_id
+          ? { ...args, id: args.node_id }
+          : args;
+      const result = await handler.execute(effectiveArgs, ctx);
       const suggestion = SUGGESTIONS[mode];
       if (suggestion && typeof result === "string") {
         return result + suggestion;

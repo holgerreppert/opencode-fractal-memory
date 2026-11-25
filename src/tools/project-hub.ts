@@ -5,6 +5,10 @@ import { MemoryDrilldown, MemorySearch } from "./search";
 
 const HUB_LABEL = "fact:opencode-fractal-memory-hub";
 const HUB_TYPES = new Set(["fact", "decision", "lesson", "fix", "convention", "architecture", "knowledge", "skill", "playbook", "dot", "workflow", "concept", "research"]);
+// The description historically told agents type="arch" while HUB_TYPES only
+// accepted "architecture" — 8 hard failures. Accept both, normalize to the
+// stored form.
+const TYPE_ALIASES: Record<string, string> = { arch: "architecture" };
 
 async function getHubId(store: MemoryStore, scope: "global" | "project" = "project"): Promise<string | null> {
   try {
@@ -65,7 +69,7 @@ TIPS: search → network → pick parent → set with correct parent_ids. If you
       label: tool.schema.string().optional().describe("Label for get/fetch/set (e.g. decision:use-svelte, lesson:bug-2026-09-06)"),
       id: tool.schema.string().optional().describe("UUID for get"),
       content: tool.schema.string().optional().describe("Crystal-clear what+why for project structure (verified, file:line)"),
-      type: tool.schema.string().optional().describe("Hub type: arch/fact/decision/lesson/fix/convention/knowledge/skill/playbook/dot/workflow — pick type that matches parent area"),
+      type: tool.schema.string().optional().describe("Hub type: arch(=architecture)/fact/decision/lesson/fix/convention/knowledge/skill/playbook/dot/workflow — pick type that matches parent area"),
       summary: tool.schema.string().optional().describe("Crystal-clear 1-2 line summary 150-220 chars — BM25 1× (auto-generated if omitted but explicit + positioned is better)"),
       keywords: tool.schema.string().optional().describe("5-10 comma tokens for BM25 ×2 hub lexical search — must include parent area terms for positioning (auto-generated if omitted)"),
       parent_ids: tool.schema.string().optional().describe("CRITICAL — comma parent_ids to correct position in hub network (most specific parent, e.g. arch:svelte-frontend,fact:opencode-fractal-memory-hub) — auto-adds hub root if omitted but specific parent is mandatory for fine-grained placement"),
@@ -93,7 +97,7 @@ TIPS: search → network → pick parent → set with correct parent_ids. If you
       }
       if (mode === "set") {
         if (!args.label || !args.content) throw new Error("label and content required for set");
-        const type = (args.type ?? "fact") as string;
+        const type = TYPE_ALIASES[args.type ?? "fact"] ?? (args.type ?? "fact");
         if (!HUB_TYPES.has(type) && type !== "dot") {
           throw new Error(`type must be one of hub types: ${[...HUB_TYPES].join(", ")} (got ${type})`);
         }

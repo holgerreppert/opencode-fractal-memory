@@ -167,6 +167,16 @@ export function executeGraphTool(params: GraphToolParams, root?: string): GraphT
           truncated: false,
         };
       }
+      default:
+        // Empty input ({}) used to fall through the switch and return
+        // `undefined`, which crashed downstream formatting
+        // ("undefined is not an object"). Return a real error instead.
+        return {
+          relation: (params.relation ?? "unknown") as GraphRelation,
+          results: [],
+          truncated: false,
+          error: `relation is required. One of: callers, callees, call_chain, imports, dependents, search, explain, path (got ${String(params.relation)})`,
+        };
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

@@ -3,6 +3,7 @@ import type { MemoryStore } from "../storage/sqlite";
 import type { MemConfig } from "../infrastructure/config/config";
 import type { ToastService } from "../infrastructure/toast-service";
 import { memLog } from "../logging";
+import { wrapWithTracking } from "./shared";
 import { recordCompressBlock, nextMsgRef, getCompressState, rebuildCompressState } from "../application/context-compression/state";
 import { estimateMessageTokens, realMessageTokens, partPayloadText, type SizableMessage } from "../application/context-compression/message-size";
 import type { SessionApi } from "../plugin/session-api";
@@ -62,7 +63,7 @@ function formatArchivedSlice(entry: { msgRef: string; topic: string; description
 }
 
 export function createContextCompressTool(store: MemoryStore, session: SessionApi, config: MemConfig, toast?: ToastService) {
-  return tool({
+  const t = tool({
     description: `Compress (prune) conversation messages to free context. Two modes — choose carefully:
 
 ## ARCHIVE (default, delete=false or omitted)
@@ -85,6 +86,7 @@ DO NOT use delete for: analyses, decisions, code context, file contents, convers
 
 Args:
   topic: short label for this compression batch, e.g. debugging-graph-hook
+  IMPORTANT: topic alone selects nothing — you must ALSO pass one of: content, range, fromTime/toTime/pattern, or allFlagged:true. If unsure which messages to pick, just call with allFlagged:true (archives the largest flagged messages; falls back to an explanatory no-op if none cross the floor).
   content: JSON-encoded array of messages to compress, each with these fields:
     messageId: the raw message id (the marker shown on the message)
     topic: per-message sub-topic
@@ -94,9 +96,11 @@ Args:
   pattern: substring filter (applied after range/time)
   delete: boolean — when true, messages are PERMANENTLY DELETED (no backup, no node created). When false (default), messages are ARCHIVED (saved to a memory node, recoverable later).
 
+Note on message ids: ids from compacted/older messages may no longer exist ("unknown") — prefer allFlagged or range over hand-picked ids from old nudge markers.
+
 The plugin either replaces archived messages with a compact placeholder linking to the saved node, or permanently removes deleted messages.`,
     args: {
-      topic: tool.schema.string().describe("Short label for this compression batch"),
+      topic: tool.schema.string().describe("Short label for this compression batch — required, but alone selects nothing: also pass content, range/pattern/fromTime/toTime, or allFlagged:true"),
       content: tool.schema.string().optional().describe("JSON-encoded array of messages to compress, each with messageId, topic, description"),
       allFlagged: tool.schema.boolean().optional().describe("Archive every nudge-flagged HIGH-priority message (>= 5000 tokens, max 10) in one call. Auto-generates topic/description from content. Overrides content. NOTE: allFlagged always ARCHIVES (never deletes) — bulk safety."),
       range: tool.schema.string().optional().describe("Inclusive msgId range, e.g. \"msg_abc:msg_def\" or \"msg_abc-msg_def\" — archives every message between the two ids in view order (inclusive). Auto-generates description from content. Use to archive a contiguous block without listing each id."),
@@ -131,7 +135,14 @@ The plugin either replaces archived messages with a compact placeholder linking 
       // biggest-first, capped. No LLM judgment — Deep Agents pattern (research:
       // proactive-context-management): auto-offload is deterministic, not judged.
       let targets: Array<{ messageId: string; topic?: string; description: string }>;
-      if (args.allFlagged) {
+      // True when no selector was given and we fell back to allFlagged —
+      // such calls always ARCHIVE (delete=true alone never deletes).
+      let topicOnlyFallback = false;
+      if (args.allFlagged || (!args.content && !args.range && !args.fromTime && !args.toTime && !args.pattern)) {
+        // Forgiving: topic-only calls are the #1 agent mistake (35 hard
+        // errors) — the agent picked a topic but no selector. Fall back to
+        // the allFlagged bulk archive instead of erroring out.
+        topicOnlyFallback = !args.allFlagged;
         const flagged: Array<{ messageId: string; description: string; tokens: number }> = [];
         for (const m of messages) {
           const id = m.id;
@@ -156,7 +167,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
           description: f.description,
         }));
         if (targets.length === 0) {
-          return `allFlagged: no messages above the ${ALL_FLAGGED_MIN_TOKENS.toLocaleString()}-token floor (already-compressed excluded). Nothing to archive.`;
+          return `allFlagged: no messages above the ${ALL_FLAGGED_MIN_TOKENS.toLocaleString()}-token floor (already-compressed excluded). Nothing to archive. To archive smaller messages, pass content (JSON array) or range/pattern/fromTime/toTime.`;
         }
       } else if (args.range || args.fromTime || args.toTime || args.pattern) {
         // Range / time / pattern mode: deterministic expansion, auto-descriptions
@@ -248,7 +259,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
       const perMsg: Array<{ msgRef: string; nodeLabel: string; description: string }> = [];
       let removedChars = 0;
       let summaryChars = 0;
-      const isDeleteMode = args.delete === true && !args.allFlagged;
+      const isDeleteMode = args.delete === true && !args.allFlagged && !topicOnlyFallback;
 
       for (const target of targets) {
         const msg = byId.get(target.messageId);
@@ -382,6 +393,10 @@ The plugin either replaces archived messages with a compact placeholder linking 
       return lines.join("\n");
     },
   });
+  // Track usage like every other tool — archivecontext previously bypassed
+  // wrapWithTracking, so its ~40% no-op/error rate was invisible in
+  // context(mode="tool_stats") and memory_usage_log.
+  return wrapWithTracking(t, store, "archivecontext");
 }
 
 // Append a slice to the session's merged history chain. Returns the history

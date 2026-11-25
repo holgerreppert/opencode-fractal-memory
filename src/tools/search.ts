@@ -11,8 +11,8 @@ export function MemoryDrilldown(store: MemoryStore) {
     description: "Retrieve a memory node with path to source nodes (fractal retrieval).",
     args: {
       id: tool.schema.string().optional().describe("Node ID to drill down from"),
-      label: tool.schema.string().optional().describe("Node label to drill down from"),
-      scope: tool.schema.enum(["global", "project"]).optional().describe("Scope of the node"),
+      label: tool.schema.string().optional().describe("Exact label as stored (e.g. fact:opencode-fractal-memory-hub) — do NOT prepend project:/global:"),
+      scope: tool.schema.enum(["global", "project"]).optional().describe("Scope of the node (default project) — separate from the label"),
       max_depth: tool.schema.number().int().nonnegative().optional().describe("Maximum depth to traverse (default 10)"),
     },
     async execute(args) {

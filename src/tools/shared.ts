@@ -24,6 +24,21 @@ export function boundedContentTokens(content: string | undefined, summary: strin
 }
 
 /**
+ * Agents routinely prepend the scope to the label itself ("project:rule:x",
+ * "global:fact:y" — ~180 failures all-time) as if it were a namespaced id.
+ * Labels are stored bare; scope is a separate arg. Strip any leading
+ * scope prefixes (repeatedly — we've seen "project:project:…") so the
+ * lookup still succeeds. Returns the input unchanged when no prefix.
+ */
+export function stripScopePrefix(label: string): string {
+  let out = label.trim();
+  while (out.startsWith("project:") || out.startsWith("global:")) {
+    out = out.slice(out.indexOf(":") + 1);
+  }
+  return out;
+}
+
+/**
  * Cross-scope label resolution. Injected memory blocks and the rating
  * invitation (`learn(mode="rate", label=...)`) don't carry scope, so agents
  * routinely omit it while tool defaults say "project" — a global node
@@ -39,12 +54,17 @@ export async function resolveNodeByLabel(
   preferredScope: string = "project",
 ): Promise<MemoryNode> {
   const order: MemoryScope[] = preferredScope === "global" ? ["global", "project"] : ["project", "global"];
+  // Forgiving: retry with scope prefixes stripped before giving up. The bare
+  // label is tried first so an actual "project:"-prefixed label still wins.
+  const candidates = label === stripScopePrefix(label) ? [label] : [label, stripScopePrefix(label)];
   let lastError: unknown = null;
-  for (const scope of order) {
-    try {
-      return await store.getNodeByLabel(scope, label);
-    } catch (err) {
-      lastError = err;
+  for (const candidate of candidates) {
+    for (const scope of order) {
+      try {
+        return await store.getNodeByLabel(scope, candidate);
+      } catch (err) {
+        lastError = err;
+      }
     }
   }
   const allNodes = await store.listNodes("all", undefined, 200).catch(() => [] as MemoryNode[]);
@@ -119,14 +139,16 @@ export function wrapWithTracking(toolDef: any, store: MemoryStore | undefined | 
       if (pruneCallCounter >= 100) {
         pruneCallCounter = 0;
         try {
-          await store.pruneUsageLog();
+          await store.pruneUsageLog?.();
         } catch { /* ignore */ }
       }
 
-      await store.logToolCall(toolName, tokens, contextWarning, true, durationMs);
+      await store.logToolCall?.(toolName, tokens, contextWarning, true, durationMs);
     } catch (err) {
       const durationMs = performance.now() - startTime;
-      await store.logToolCall(toolName, 0, false, false, durationMs).catch(() => { /* empty */ });
+      try {
+        await store.logToolCall?.(toolName, 0, false, false, durationMs);
+      } catch { /* tracking must never mask the real error */ }
       throw err;
     }
 
