@@ -85,7 +85,7 @@ Rule of thumb: "Is this pure noise?" → delete. When in doubt, ARCHIVE.
 DO NOT use delete for: analyses, decisions, code context, file contents, conversation turns, or anything with potential future value.
 
 Args:
-  topic: short label for this compression batch, e.g. debugging-graph-hook
+  topic: short label for this compression batch, e.g. debugging-graph-hook (optional — derived if omitted)
   IMPORTANT: topic alone selects nothing — you must ALSO pass one of: content, range, fromTime/toTime/pattern, or allFlagged:true. If unsure which messages to pick, just call with allFlagged:true (archives the largest flagged messages; falls back to an explanatory no-op if none cross the floor).
   content: JSON-encoded array of messages to compress, each with these fields:
     messageId: the raw message id (the marker shown on the message)
@@ -100,7 +100,7 @@ Note on message ids: ids from compacted/older messages may no longer exist ("unk
 
 The plugin either replaces archived messages with a compact placeholder linking to the saved node, or permanently removes deleted messages.`,
     args: {
-      topic: tool.schema.string().describe("Short label for this compression batch — required, but alone selects nothing: also pass content, range/pattern/fromTime/toTime, or allFlagged:true"),
+      topic: tool.schema.string().optional().describe("Short label for this compression batch. Optional — derived from content/range if omitted. Alone it selects nothing: also pass content, range/pattern/fromTime/toTime, or allFlagged:true"),
       content: tool.schema.string().optional().describe("JSON-encoded array of messages to compress, each with messageId, topic, description"),
       allFlagged: tool.schema.boolean().optional().describe("Archive every nudge-flagged HIGH-priority message (>= 5000 tokens, max 10) in one call. Auto-generates topic/description from content. Overrides content. NOTE: allFlagged always ARCHIVES (never deletes) — bulk safety."),
       range: tool.schema.string().optional().describe("Inclusive msgId range, e.g. \"msg_abc:msg_def\" or \"msg_abc-msg_def\" — archives every message between the two ids in view order (inclusive). Auto-generates description from content. Use to archive a contiguous block without listing each id."),
@@ -253,6 +253,12 @@ The plugin either replaces archived messages with a compact placeholder linking 
           return "Error: content must be a JSON-encoded array.";
         }
       }
+      // Forgiving: topic is now optional in the schema — derive a usable
+      // label so downstream history/registry/toast code always gets a string.
+      const topic =
+        args.topic ??
+        targets.find((t) => t.topic)?.topic ??
+        (args.content ? "content-archive" : "context-archive");
       const done: string[] = [];
       const deleted: string[] = [];
       const skipped: string[] = [];
@@ -290,7 +296,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
             nodeId: "",
             label: "",
             summary: target.description,
-            topic: target.topic ?? args.topic,
+            topic: target.topic ?? topic,
             deleted: true,
           });
           deleted.push(target.messageId);
@@ -299,7 +305,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
           const msgRef = nextMsgRef(sessionId);
           const historyLabel = await appendToHistory(store, sessionId, {
             msgRef,
-            topic: target.topic ?? args.topic,
+            topic: target.topic ?? topic,
             description: target.description,
             messageEntry,
           });
@@ -309,7 +315,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
             status: "archived",
             summary: target.description,
             label: historyLabel,
-            topic: target.topic ?? args.topic,
+            topic: target.topic ?? topic,
           });
 
           recordCompressBlock(sessionId, target.messageId, {
@@ -317,7 +323,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
             nodeId: historyLabel,
             label: historyLabel,
             summary: target.description,
-            topic: target.topic ?? args.topic,
+            topic: target.topic ?? topic,
             deleted: false,
           });
           done.push(target.messageId);
@@ -348,7 +354,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
           } = {
             sessionId,
             messageCount: done.length,
-            topic: args.topic,
+            topic,
             registryLabel,
             entries: perMsg,
             removedChars,
@@ -367,7 +373,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
       const lines: string[] = [];
       if (done.length > 0) {
         lines.push(`## Archived ${done.length} message(s) to context history`);
-        lines.push(`Topic: ${args.topic}`);
+        lines.push(`Topic: ${topic}`);
         lines.push("");
         lines.push("Pruned messages will be replaced by compact placeholders with [message <id>] refs.");
         lines.push("Full originals are archived and retrievable via memory(mode=\"fetch\", label=...) or the registry:");
@@ -381,7 +387,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
       if (deleted.length > 0) {
         if (lines.length > 0) lines.push("");
         lines.push(`## Deleted ${deleted.length} message(s) permanently (no backup)`);
-        lines.push(`Topic: ${args.topic}`);
+        lines.push(`Topic: ${topic}`);
         lines.push("");
         lines.push("These messages have been PERMANENTLY REMOVED and cannot be recovered.");
         lines.push(`Deleted message IDs: ${deleted.join(", ")}`);
