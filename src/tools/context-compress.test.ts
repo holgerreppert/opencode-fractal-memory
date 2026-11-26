@@ -121,6 +121,33 @@ describe("createContextCompressTool", () => {
     }
   });
 
+  test("messageId/messageIds shorthand archives by raw id (nudge-advertised call)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ctx-compress-"));
+    const dbPath = path.join(tmp, "memory.db");
+    const store = createSqliteMemoryStore(tmp, dbPath);
+    try {
+      const tool = createContextCompressTool(store, makeClient(SESSION), makeConfig());
+      // No topic, single messageId — the exact shape the nudge tells the agent to use.
+      const result = await tool.execute({ messageId: "msg-2" }, { sessionID: SESSION } as never);
+      expect(result).toContain("Archived 1 message(s)");
+      expect(result).toContain("Topic:");
+      expect(getCompressState(SESSION).blocks.has("msg-2")).toBe(true);
+      // Re-archiving the same id is a harmless skip, not an error.
+      const again = await tool.execute({ messageId: "msg-2" }, { sessionID: SESSION } as never);
+      expect(again).toContain("msg-2 (already compressed)");
+      // messageIds array form, unknown ids reported not thrown.
+      const multi = await tool.execute({ messageIds: ["msg-1", "nope"] }, { sessionID: SESSION } as never);
+      expect(multi).toContain("Archived 1 message(s)");
+      expect(multi).toContain("nope (unknown)");
+      // Empty id list is a friendly error.
+      const empty = await tool.execute({ messageIds: ["  "] }, { sessionID: SESSION } as never);
+      expect(empty).toContain("at least one non-empty message id");
+    } finally {
+      await store.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("returns disabled message when config disabled", async () => {
     const store = {} as never;
     const config = { contextCompression: { enabled: false } } as unknown as MemConfig;

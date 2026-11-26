@@ -86,7 +86,8 @@ DO NOT use delete for: analyses, decisions, code context, file contents, convers
 
 Args:
   topic: short label for this compression batch, e.g. debugging-graph-hook (optional — derived if omitted)
-  IMPORTANT: topic alone selects nothing — you must ALSO pass one of: content, range, fromTime/toTime/pattern, or allFlagged:true. If unsure which messages to pick, just call with allFlagged:true (archives the largest flagged messages; falls back to an explanatory no-op if none cross the floor).
+  IMPORTANT: topic alone selects nothing — you must ALSO pass one of: messageId/messageIds, content, range, fromTime/toTime/pattern, or allFlagged:true. If unsure which messages to pick, just call with allFlagged:true (archives the largest flagged messages; falls back to an explanatory no-op if none cross the floor).
+  messageId/messageIds: archive specific messages by their raw ids (the ids shown in the nudge/markers). Already-archived ids are skipped, not an error.
   content: JSON-encoded array of messages to compress, each with these fields:
     messageId: the raw message id (the marker shown on the message)
     topic: per-message sub-topic
@@ -102,6 +103,8 @@ The plugin either replaces archived messages with a compact placeholder linking 
     args: {
       topic: tool.schema.string().optional().describe("Short label for this compression batch. Optional — derived from content/range if omitted. Alone it selects nothing: also pass content, range/pattern/fromTime/toTime, or allFlagged:true"),
       content: tool.schema.string().optional().describe("JSON-encoded array of messages to compress, each with messageId, topic, description"),
+      messageId: tool.schema.string().optional().describe("Archive a single message by id (shorthand — same ids the nudge/markers show, e.g. \"msg_abc123\"). Already-archived ids are skipped, not an error."),
+      messageIds: tool.schema.array(tool.schema.string()).optional().describe("Archive several messages by id in one call. Already-archived ids are skipped, not an error."),
       allFlagged: tool.schema.boolean().optional().describe("Archive every nudge-flagged HIGH-priority message (>= 5000 tokens, max 10) in one call. Auto-generates topic/description from content. Overrides content. NOTE: allFlagged always ARCHIVES (never deletes) — bulk safety."),
       range: tool.schema.string().optional().describe("Inclusive msgId range, e.g. \"msg_abc:msg_def\" or \"msg_abc-msg_def\" — archives every message between the two ids in view order (inclusive). Auto-generates description from content. Use to archive a contiguous block without listing each id."),
       fromTime: tool.schema.string().optional().describe("ISO timestamp lower bound (inclusive) — only messages at/after this time are considered."),
@@ -138,7 +141,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
       // True when no selector was given and we fell back to allFlagged —
       // such calls always ARCHIVE (delete=true alone never deletes).
       let topicOnlyFallback = false;
-      if (args.allFlagged || (!args.content && !args.range && !args.fromTime && !args.toTime && !args.pattern)) {
+      if (args.allFlagged || (!args.content && !args.range && !args.fromTime && !args.toTime && !args.pattern && !args.messageId && !args.messageIds)) {
         // Forgiving: topic-only calls are the #1 agent mistake (35 hard
         // errors) — the agent picked a topic but no selector. Fall back to
         // the allFlagged bulk archive instead of erroring out.
@@ -242,8 +245,28 @@ The plugin either replaces archived messages with a compact placeholder linking 
         if (targets.length === 0) {
           return `range: no messages matched (range=${args.range ?? "-"} pattern=${pattern ?? "-"} fromTime=${args.fromTime ?? "-"} toTime=${args.toTime ?? "-"}). Nothing to archive.`;
         }
+      } else if (!args.content && (args.messageId || args.messageIds)) {
+        // Forgiving: messageId/messageIds shorthand — the nudge text has
+        // long told the agent to pass "messageId args" that never existed
+        // in the schema (caused a retry loop of validation errors). Make
+        // the advertised call real: resolve ids directly to targets.
+        const ids = [...(args.messageId ? [args.messageId] : []), ...(args.messageIds ?? [])];
+        targets = [];
+        for (const raw of ids) {
+          const id = raw.trim();
+          if (!id) continue;
+          const msg = byId.get(id);
+          const text = msg?.parts?.map((p) => partPayloadText(p as Parameters<typeof partPayloadText>[0])).filter(Boolean).join(" ").trim() ?? "";
+          targets.push({
+            messageId: id,
+            description: text
+              ? `direct: ${text.slice(0, AUTO_DESC_CHARS).replace(/\s+/g, " ").trim()}${text.length > AUTO_DESC_CHARS ? "…" : ""}`
+              : `direct (${id})`,
+          });
+        }
+        if (targets.length === 0) return "Error: messageId/messageIds must contain at least one non-empty message id.";
       } else {
-        if (!args.content) return "Error: provide content (JSON array), or range/pattern/fromTime/toTime, or allFlagged:true.";
+        if (!args.content) return "Error: provide content (JSON array), messageId/messageIds, or range/pattern/fromTime/toTime, or allFlagged:true.";
         try {
           targets = JSON.parse(args.content) as Array<{ messageId: string; topic?: string; description: string }>;
         } catch {
