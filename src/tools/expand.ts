@@ -2,18 +2,18 @@ import { tool } from "../tools/define-tool";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { TOOL_INSTRUCTIONS } from "./tool-instructions";
 
 const SCRATCH_DIR = path.join(os.homedir(), ".config", "opencode", "scratch");
 
 export function createExpandTool() {
   return tool({
-    description:
-      "Retrieve a stashed tool output by ref (path from [Original stashed — cat <path>] banner). Supports slice/filter without re-injecting the full dump. Fails open — returns error if ref not found.",
+    description: TOOL_INSTRUCTIONS.expand.description,
     args: {
-      ref: tool.schema.string().describe("Stash path, e.g. /home/.../.config/opencode/scratch/<hash>.out or just <hash>"),
-      maxTokens: tool.schema.number().optional().describe("Max tokens to return (~4 chars/token). Default 2000."),
-      filter: tool.schema.enum(["all", "error"]).optional().describe("If 'error', return only error lines ±3 context, collapsed repeats."),
-      slice: tool.schema.enum(["head", "tail", "full"]).optional().describe("Slice: head 50 lines, tail 50, or full (capped by maxTokens)."),
+      ref: tool.schema.string().describe(TOOL_INSTRUCTIONS.expand.args.ref),
+      maxTokens: tool.schema.number().optional().describe(TOOL_INSTRUCTIONS.expand.args.maxTokens),
+      filter: tool.schema.enum(["all", "error"]).optional().describe(TOOL_INSTRUCTIONS.expand.args.filter),
+      slice: tool.schema.enum(["head", "tail", "full"]).optional().describe(TOOL_INSTRUCTIONS.expand.args.slice),
     },
     async execute(args) {
       let p = args.ref.trim();

@@ -7,6 +7,7 @@ import { withMcpLogging, mcpLog } from "./logging";
 import { nodeToPlain, ensureScope, resourceStats } from "./transform";
 import { VERSION } from "../version";
 import { executeGraphTool } from "../tools/graph";
+import { TOOL_INSTRUCTIONS } from "../tools/tool-instructions";
 
 let store: MemoryStore;
 
@@ -51,43 +52,32 @@ export async function createMemoryMcpServer(projectDir: string, globalDbPath: st
   server.registerTool(
     "memory",
     {
-      description: `Multi-mode memory tool for storing and retrieving knowledge.
-
-MODES:
-  search    — Find relevant memories by keyword (text, embedding, or bm25)
-  get       — Get a specific node by ID
-  fetch     — Get a node by exact label
-  list      — Survey available nodes with optional filters
-  stats     — Get memory statistics
-  set       — Create or update a memory node
-  delete    — Delete a memory node by ID
-
-WORKFLOW: search → get/fetch → set/delete`,
+      description: TOOL_INSTRUCTIONS.mcp_memory.description,
       inputSchema: {
-        mode: z.enum(["search", "get", "fetch", "list", "stats", "set", "delete"]).describe("Which memory operation to perform"),
+        mode: z.enum(["search", "get", "fetch", "list", "stats", "set", "delete"]).describe(TOOL_INSTRUCTIONS.mcp_memory.args.mode),
 
         // shared params
         scope: z.enum(["global", "project"]).optional().default("project"),
         project_name: z.string().optional(),
 
         // search params
-        query: z.string().optional().describe("Search query (required for search mode)"),
-        search_mode: z.enum(["hybrid", "bm25", "text"]).optional().default("hybrid").describe("Search mode (search only): hybrid = semantic+BM25 RRF fusion (default), bm25 = keyword FTS5, text = LIKE match"),
+        query: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_memory.args.query),
+        search_mode: z.enum(["hybrid", "bm25", "text"]).optional().default("hybrid").describe(TOOL_INSTRUCTIONS.mcp_memory.args.search_mode),
 
         // get/fetch params
-        id: z.string().optional().describe("Node ID (required for get, delete)"),
-        label: z.string().optional().describe("Node label (required for fetch, set)"),
+        id: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_memory.args.id),
+        label: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_memory.args.label),
 
         // list params
-        level: z.number().int().min(0).max(4).optional().describe("Filter by compression level (list only)"),
-        type: z.string().optional().describe("Filter by node type (list only)"),
-        limit: z.number().int().positive().optional().default(100).describe("Max results (list, search only)"),
-        offset: z.number().int().nonnegative().optional().default(0).describe("Pagination offset (list only)"),
+        level: z.number().int().min(0).max(4).optional().describe(TOOL_INSTRUCTIONS.mcp_memory.args.level),
+        type: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_memory.args.type),
+        limit: z.number().int().positive().optional().default(100).describe(TOOL_INSTRUCTIONS.mcp_memory.args.limit),
+        offset: z.number().int().nonnegative().optional().default(0).describe(TOOL_INSTRUCTIONS.mcp_memory.args.offset),
 
         // set params
-        content: z.string().optional().describe("Node content (required for set)"),
-        importance: z.number().min(0).max(1).optional().default(0.5).describe("Importance (set only)"),
-        metadata: z.string().optional().describe("JSON string of metadata (set only)"),
+        content: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_memory.args.content),
+        importance: z.number().min(0).max(1).optional().default(0.5).describe(TOOL_INSTRUCTIONS.mcp_memory.args.importance),
+        metadata: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_memory.args.metadata),
       },
     },
     withMcpLogging("memory", async (args) => {
@@ -223,28 +213,17 @@ WORKFLOW: search → get/fetch → set/delete`,
   server.registerTool(
     "graph",
     {
-      description: `Navigate the code graph (AST symbols + call/import edges).
-Use BEFORE editing a function to check callers. Use AFTER finding a symbol to trace its dependencies.
-
-Relations:
-  callers     — who calls this symbol name?
-  callees     — what does this symbol call?
-  call_chain  — transitive callers up to N depth (BFS)
-  imports     — what modules/paths does this file import?
-  dependents  — what files import this module/path?
-  search      — find graph nodes by name or file path
-  explain     — get all neighbors of a graph node by ID
-  path        — shortest path between two nodes by ID`,
+      description: TOOL_INSTRUCTIONS.mcp_graph.description,
       inputSchema: {
-        relation: z.enum(["callers", "callees", "call_chain", "imports", "dependents", "search", "explain", "path"]).describe("The type of graph query to perform"),
-        name: z.string().optional().describe("Symbol name (required for callers, callees, call_chain)"),
-        file: z.string().optional().describe("File path (required for imports, dependents)"),
-        depth: z.number().int().min(1).max(10).optional().describe("Max depth for call_chain (default 5)"),
-        query: z.string().optional().describe("Search query (required for search)"),
-        from: z.string().optional().describe("Source node ID (required for path)"),
-        to: z.string().optional().describe("Target node ID (required for path)"),
-        id: z.string().optional().describe("Node ID (required for explain)"),
-        limit: z.number().int().positive().optional().describe("Max results (default 50 for search, 200 for others)"),
+        relation: z.enum(["callers", "callees", "call_chain", "imports", "dependents", "search", "explain", "path"]).describe(TOOL_INSTRUCTIONS.mcp_graph.args.relation),
+        name: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_graph.args.name),
+        file: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_graph.args.file),
+        depth: z.number().int().min(1).max(10).optional().describe(TOOL_INSTRUCTIONS.mcp_graph.args.depth),
+        query: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_graph.args.query),
+        from: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_graph.args.from),
+        to: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_graph.args.to),
+        id: z.string().optional().describe(TOOL_INSTRUCTIONS.mcp_graph.args.id),
+        limit: z.number().int().positive().optional().describe(TOOL_INSTRUCTIONS.mcp_graph.args.limit),
       },
     },
     withMcpLogging("graph", async (args) => {

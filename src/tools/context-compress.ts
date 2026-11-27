@@ -4,6 +4,7 @@ import type { MemConfig } from "../infrastructure/config/config";
 import type { ToastService } from "../infrastructure/toast-service";
 import { memLog } from "../logging";
 import { wrapWithTracking } from "./shared";
+import { TOOL_INSTRUCTIONS } from "./tool-instructions";
 import { recordCompressBlock, nextMsgRef, getCompressState, rebuildCompressState } from "../application/context-compression/state";
 import { estimateMessageTokens, realMessageTokens, partPayloadText, type SizableMessage } from "../application/context-compression/message-size";
 import type { SessionApi } from "../plugin/session-api";
@@ -64,53 +65,18 @@ function formatArchivedSlice(entry: { msgRef: string; topic: string; description
 
 export function createContextCompressTool(store: MemoryStore, session: SessionApi, config: MemConfig, toast?: ToastService) {
   const t = tool({
-    description: `Compress (prune) conversation messages to free context. Two modes — choose carefully:
-
-## ARCHIVE (default, delete=false or omitted)
-Content is PERMANENTLY SAVED as a contexthistory memory node and removed from the conversation.
-Recoverable later with memory(mode="fetch", label="LABEL").
-Use for content that is irrelevant NOW but MIGHT be valuable in a future session:
-- Large analyses, completed debugging sessions, research results
-- Decisions that might be revisited, code reviews, exploration notes
-Rule of thumb: "Could I need this in 10 sessions?" → archive.
-
-## DELETE (delete=true)
-Content is PERMANENTLY REMOVED with NO backup. It cannot be recovered.
-Use ONLY for content that is pure noise — things no one will ever need again:
-- Empty tool outputs, redundant file listings (ls, find, glob results)
-- Duplicate error messages, debugging breadcrumbs that served their purpose
-- Truncated/corrupt content, irrelevant digressions, stale context
-Rule of thumb: "Is this pure noise?" → delete. When in doubt, ARCHIVE.
-
-DO NOT use delete for: analyses, decisions, code context, file contents, conversation turns, or anything with potential future value.
-
-Args:
-  topic: short label for this compression batch, e.g. debugging-graph-hook (optional — derived if omitted)
-  IMPORTANT: topic alone selects nothing — you must ALSO pass one of: messageId/messageIds, content, range, fromTime/toTime/pattern, or allFlagged:true. If unsure which messages to pick, just call with allFlagged:true (archives the largest flagged messages; falls back to an explanatory no-op if none cross the floor).
-  messageId/messageIds: archive specific messages by their raw ids (the ids shown in the nudge/markers). Already-archived ids are skipped, not an error.
-  content: JSON-encoded array of messages to compress, each with these fields:
-    messageId: the raw message id (the marker shown on the message)
-    topic: per-message sub-topic
-    description: SMALL (1-3 lines) description of the message content — shown in the compressed placeholder and stored as the archive summary
-  range: inclusive msgId range, e.g. "msg_abc:msg_def" or "msg_abc-msg_def" — archives every message between the two ids in view order (inclusive), inclusive bounds. Combine with fromTime/toTime/pattern to narrow.
-  fromTime/toTime: ISO timestamp bounds (inclusive)
-  pattern: substring filter (applied after range/time)
-  delete: boolean — when true, messages are PERMANENTLY DELETED (no backup, no node created). When false (default), messages are ARCHIVED (saved to a memory node, recoverable later).
-
-Note on message ids: ids from compacted/older messages may no longer exist ("unknown") — prefer allFlagged or range over hand-picked ids from old nudge markers.
-
-The plugin either replaces archived messages with a compact placeholder linking to the saved node, or permanently removes deleted messages.`,
+    description: TOOL_INSTRUCTIONS.archivecontext.description,
     args: {
-      topic: tool.schema.string().optional().describe("Short label for this compression batch. Optional — derived from content/range if omitted. Alone it selects nothing: also pass content, range/pattern/fromTime/toTime, or allFlagged:true"),
-      content: tool.schema.string().optional().describe("JSON-encoded array of messages to compress, each with messageId, topic, description"),
-      messageId: tool.schema.string().optional().describe("Archive a single message by id (shorthand — same ids the nudge/markers show, e.g. \"msg_abc123\"). Already-archived ids are skipped, not an error."),
-      messageIds: tool.schema.array(tool.schema.string()).optional().describe("Archive several messages by id in one call. Already-archived ids are skipped, not an error."),
-      allFlagged: tool.schema.boolean().optional().describe("Archive every nudge-flagged HIGH-priority message (>= 5000 tokens, max 10) in one call. Auto-generates topic/description from content. Overrides content. NOTE: allFlagged always ARCHIVES (never deletes) — bulk safety."),
-      range: tool.schema.string().optional().describe("Inclusive msgId range, e.g. \"msg_abc:msg_def\" or \"msg_abc-msg_def\" — archives every message between the two ids in view order (inclusive). Auto-generates description from content. Use to archive a contiguous block without listing each id."),
-      fromTime: tool.schema.string().optional().describe("ISO timestamp lower bound (inclusive) — only messages at/after this time are considered."),
-      toTime: tool.schema.string().optional().describe("ISO timestamp upper bound (inclusive) — only messages at/before this time are considered."),
-      pattern: tool.schema.string().optional().describe("Substring filter — only messages whose text contain this string are archived (combines with range/time)."),
-      delete: tool.schema.boolean().optional().describe("PERMANENTLY DELETE messages with NO backup. Content is gone forever. Use ONLY for pure noise (empty tool outputs, redundant listings, duplicate errors). When false (default), content is ARCHIVED to a memory node and recoverable. DO NOT delete analyses, decisions, code context, or anything with potential future value."),
+      topic: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.topic),
+      content: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.content),
+      messageId: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.messageId),
+      messageIds: tool.schema.array(tool.schema.string()).optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.messageIds),
+      allFlagged: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.allFlagged),
+      range: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.range),
+      fromTime: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.fromTime),
+      toTime: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.toTime),
+      pattern: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.pattern),
+      delete: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.delete),
     },
     async execute(args, toolCtx) {
       const ccConfig = config.contextCompression;

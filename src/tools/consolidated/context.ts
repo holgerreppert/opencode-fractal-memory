@@ -9,6 +9,7 @@ import { MemoryMiddleTerm } from "../middle-term";
 import { MemoryRecallContext } from "../recall-context";
 import { MemoryCacheStatus } from "../cache-status";
 import type { ToolDefinition } from "../define-tool";
+import { TOOL_INSTRUCTIONS } from "../tool-instructions";
 
 const SUGGESTIONS: Record<string, string> = {
   compress: "\n\n---\nNEXT: `context(mode=check)` to verify pressure dropped, or `context(mode=recall)` to recover state.",
@@ -38,54 +39,35 @@ export function createContextTool(store: MemoryStore, client?: unknown) {
   const llmHandler = MemoryLlmCompress(store, client);
 
   const t = tool({
-    description: `BEFORE COMPLEX TASKS: check context pressure first. Prevents performance degradation before it happens.
-
-MODES:
-  compress      — Compress old nodes into higher-level summaries. RUN WHEN >60% FULL
-  llm_compress  — LLM-powered compression with richer summaries (uses session LLM)
-  check         — Check memory token usage vs context limit. USE BEFORE 3+ STEP TASKS
-  total_tokens  — Full token analysis: memory + conversation + cache
-  inject        — Inject relevant memories with token budget management
-  middle_term   — Retrieve pre-compaction context snapshots
-  recall        — Recall stored context archived during compaction
-  cache_status  — View working memory cache (recently accessed nodes)
-  tool_stats    — Tool call statistics: cost, duration, success rate
-  session_stats — Current session statistics
-
-WORKFLOW:
-  check → compress (if >60%) → llm_compress (for important nodes) → recall/middle_term (after compaction)
-
-TIP: context(mode="check") at the START of every complex task (>3 steps).
-TIP: If >60%: compress immediately. If >80%: critical — stop and compress.
-TIP: After compaction: context(mode="recall") to recover archived state.`,
+    description: TOOL_INSTRUCTIONS.context.description,
     args: {
-      mode: tool.schema.enum(["compress", "llm_compress", "check", "total_tokens", "inject", "middle_term", "recall", "cache_status", "tool_stats", "session_stats"]).describe("Which context operation to perform"),
+      mode: tool.schema.enum(["compress", "llm_compress", "check", "total_tokens", "inject", "middle_term", "recall", "cache_status", "tool_stats", "session_stats"]).describe(TOOL_INSTRUCTIONS.context.args.mode),
 
-      scope: tool.schema.enum(["all", "global", "project"]).optional(),
-      level: tool.schema.number().int().nonnegative().optional(),
-      dry_run: tool.schema.boolean().optional(),
-      force: tool.schema.boolean().optional(),
-      project_name: tool.schema.string().optional(),
+      scope: tool.schema.enum(["all", "global", "project"]).optional().describe(TOOL_INSTRUCTIONS.context.args.scope),
+      level: tool.schema.number().int().nonnegative().optional().describe(TOOL_INSTRUCTIONS.context.args.level),
+      dry_run: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.context.args.dry_run),
+      force: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.context.args.force),
+      project_name: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.context.args.project_name),
 
-      threshold: tool.schema.number().min(0).max(1).optional(),
-      node_ids: tool.schema.array(tool.schema.string()).optional(),
+      threshold: tool.schema.number().min(0).max(1).optional().describe(TOOL_INSTRUCTIONS.context.args.threshold),
+      node_ids: tool.schema.array(tool.schema.string()).optional().describe(TOOL_INSTRUCTIONS.context.args.node_ids),
 
-      session_id: tool.schema.string().optional(),
-      include_messages: tool.schema.boolean().optional(),
+      session_id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.context.args.session_id),
+      include_messages: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.context.args.include_messages),
 
-      query: tool.schema.string().optional(),
-      maxTokens: tool.schema.number().int().positive().optional(),
-      maxNodes: tool.schema.number().int().positive().optional(),
-      maxLevel: tool.schema.number().int().optional(),
-      minConfidence: tool.schema.number().min(0).max(1).optional(),
-      budgetMode: tool.schema.enum(["dynamic", "strict"]).optional(),
-      includeConfidential: tool.schema.boolean().optional(),
-      costWeight: tool.schema.number().positive().optional(),
-      debug: tool.schema.boolean().optional(),
-      fallbackMessage: tool.schema.string().optional(),
+      query: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.context.args.query),
+      maxTokens: tool.schema.number().int().positive().optional().describe(TOOL_INSTRUCTIONS.context.args.maxTokens),
+      maxNodes: tool.schema.number().int().positive().optional().describe(TOOL_INSTRUCTIONS.context.args.maxNodes),
+      maxLevel: tool.schema.number().int().optional().describe(TOOL_INSTRUCTIONS.context.args.maxLevel),
+      minConfidence: tool.schema.number().min(0).max(1).optional().describe(TOOL_INSTRUCTIONS.context.args.minConfidence),
+      budgetMode: tool.schema.enum(["dynamic", "strict"]).optional().describe(TOOL_INSTRUCTIONS.context.args.budgetMode),
+      includeConfidential: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.context.args.includeConfidential),
+      costWeight: tool.schema.number().positive().optional().describe(TOOL_INSTRUCTIONS.context.args.costWeight),
+      debug: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.context.args.debug),
+      fallbackMessage: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.context.args.fallbackMessage),
 
-      sessionId: tool.schema.string().optional(),
-      limit: tool.schema.number().int().positive().optional(),
+      sessionId: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.context.args.sessionId),
+      limit: tool.schema.number().int().positive().optional().describe(TOOL_INSTRUCTIONS.context.args.limit),
     },
     async execute(args, ctx) {
       const mode = args.mode as string;

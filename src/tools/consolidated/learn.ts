@@ -9,6 +9,7 @@ import { MemoryDashboard } from "../dashboard";
 import { MemoryTemporalEdges } from "../temporal";
 import type { ToolDefinition } from "../define-tool";
 import type { SessionApi } from "../../plugin/session-api";
+import { TOOL_INSTRUCTIONS } from "../tool-instructions";
 
 const SUGGESTIONS: Record<string, string> = {
   reflect: "\n\n---\nNEXT: `learn(mode=distill)` to extract actionable rules from lessons, or `learn(mode=dashboard)` for health.",
@@ -38,54 +39,35 @@ export function createLearnTool(store: MemoryStore, client?: SessionApi | undefi
   };
 
   const t = tool({
-    description: `END OF SESSION: run reflect → distill to extract rules from mistakes. WEEKLY: run dashboard for health check.
-
-MODES:
-  reflect           — Analyze a session to create lesson nodes from failures. RUN WHEN SESSION ENDS
-  distill           — Extract actionable rules from lesson nodes. ALWAYS RUN AFTER REFLECT
-  verify            — Certify that a memory node's information is correct (boosts confidence). Args: id OR label (node_id is NOT accepted)
-  rate              — Rate a node's usefulness (helps retrieval quality). Args: id OR label + helpful=true|false
-  stats             — Fractal memory statistics (nodes per level, compression ratios)
-  dashboard         — Visual overview: top nodes, type distribution, compression health
-  temporal_edges    — Explore conversation flow (NEXT/DURING_SESSION edges)
-  extract_patterns  — Find cross-node patterns, create summary nodes
-  injection_stats   — Injection efficiency metrics
-  injection_feedback — Rate injected memories for quality
-
-WORKFLOW:
-  reflect → distill (improve rules) | verify → rate (improve quality) | stats → dashboard (health check)
-
-TIP: learn(mode="reflect") + learn(mode="distill") at END OF SESSION — never skip.
-TIP: learn(mode="verify") after storing anything important — builds confidence over time.
-TIP: learn(mode="dashboard") WEEKLY — catch problems before they compound.`,
+    description: TOOL_INSTRUCTIONS.learn.description,
     args: {
-      mode: tool.schema.enum(["reflect", "distill", "verify", "rate", "stats", "dashboard", "temporal_edges", "extract_patterns", "injection_stats", "injection_feedback"]).describe("Which learning/quality operation to perform"),
+      mode: tool.schema.enum(["reflect", "distill", "verify", "rate", "stats", "dashboard", "temporal_edges", "extract_patterns", "injection_stats", "injection_feedback"]).describe(TOOL_INSTRUCTIONS.learn.args.mode),
 
-      scope: tool.schema.enum(["all", "global", "project"]).optional().describe("Scope for verify/rate (default project) — separate from the label"),
-      id: tool.schema.string().optional().describe("Node UUID — for verify/rate the node is identified by id OR label (node_id is NOT accepted)"),
-      label: tool.schema.string().optional().describe("Exact label as stored (e.g. rule:mandatory:memory) — do NOT prepend project:/global:"),
-      project_name: tool.schema.string().optional(),
+      scope: tool.schema.enum(["all", "global", "project"]).optional().describe(TOOL_INSTRUCTIONS.learn.args.scope),
+      id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.learn.args.id),
+      label: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.learn.args.label),
+      project_name: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.learn.args.project_name),
 
-      reflect: tool.schema.boolean().optional(),
-      session_id: tool.schema.string().optional(),
-      dry_run: tool.schema.boolean().optional(),
-      use_llm: tool.schema.boolean().optional(),
+      reflect: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.learn.args.reflect),
+      session_id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.learn.args.session_id),
+      dry_run: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.learn.args.dry_run),
+      use_llm: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.learn.args.use_llm),
 
-      helpful: tool.schema.boolean().optional(),
-      usefulness_score: tool.schema.number().min(0).max(5).optional(),
+      helpful: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.learn.args.helpful),
+      usefulness_score: tool.schema.number().min(0).max(5).optional().describe(TOOL_INSTRUCTIONS.learn.args.usefulness_score),
 
-      limit: tool.schema.number().min(1).max(100).optional(),
-      show_tree_depth: tool.schema.boolean().optional(),
-      show_embedding_coverage: tool.schema.boolean().optional(),
+      limit: tool.schema.number().min(1).max(100).optional().describe(TOOL_INSTRUCTIONS.learn.args.limit),
+      show_tree_depth: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.learn.args.show_tree_depth),
+      show_embedding_coverage: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.learn.args.show_embedding_coverage),
 
-      node_id: tool.schema.string().optional(),
-      direction: tool.schema.enum(["outgoing", "incoming", "both"]).optional(),
-      edge_type: tool.schema.string().optional(),
+      node_id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.learn.args.node_id),
+      direction: tool.schema.enum(["outgoing", "incoming", "both"]).optional().describe(TOOL_INSTRUCTIONS.learn.args.direction),
+      edge_type: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.learn.args.edge_type),
 
-      upvotes: tool.schema.number().min(0).optional(),
-      downvotes: tool.schema.number().min(0).optional(),
-      task_outcome: tool.schema.enum(["success", "partial", "failed"]).optional(),
-      needed_nodes: tool.schema.array(tool.schema.string()).optional(),
+      upvotes: tool.schema.number().min(0).optional().describe(TOOL_INSTRUCTIONS.learn.args.upvotes),
+      downvotes: tool.schema.number().min(0).optional().describe(TOOL_INSTRUCTIONS.learn.args.downvotes),
+      task_outcome: tool.schema.enum(["success", "partial", "failed"]).optional().describe(TOOL_INSTRUCTIONS.learn.args.task_outcome),
+      needed_nodes: tool.schema.array(tool.schema.string()).optional().describe(TOOL_INSTRUCTIONS.learn.args.needed_nodes),
     },
     async execute(args, ctx) {
       const mode = args.mode as string;

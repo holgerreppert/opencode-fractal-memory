@@ -8,6 +8,7 @@ import {
   type SizableMessage,
 } from "../application/context-compression/message-size";
 import type { SessionApi } from "../plugin/session-api";
+import { TOOL_INSTRUCTIONS } from "./tool-instructions";
 
 const SNIPPET_MAX = 200;
 
@@ -16,16 +17,11 @@ const SNIPPET_MAX = 200;
 // content. Reads the session through the runtime's session domain — no direct DB access.
 export function createSessionMessagesTool(session: SessionApi) {
   return tool({
-    description: `List the messages in the current session ordered by how much context they consume (largest first), and optionally search message content. Sizes come from real provider token counts when available, otherwise from part-payload estimation — text, reasoning, tool outputs and file contents are all counted. Useful to find which messages are worth compressing with archivecontext, or to locate a specific tool output / reasoning trace by content.
-
-Args:
-  limit: max number of messages to return (default 10)
-  pattern: optional substring to search across message content (text, reasoning, tool outputs, file contents); only matching messages are returned
-  minTokens: optional lower bound on message size in tokens (default 0)`,
+    description: TOOL_INSTRUCTIONS.memory_session_messages.description,
     args: {
-      limit: tool.schema.number().optional().describe("Max number of messages to return (default 10)"),
-      pattern: tool.schema.string().optional().describe("Substring to search across message content"),
-      minTokens: tool.schema.number().optional().describe("Minimum message size in tokens"),
+      limit: tool.schema.number().optional().describe(TOOL_INSTRUCTIONS.memory_session_messages.args.limit),
+      pattern: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory_session_messages.args.pattern),
+      minTokens: tool.schema.number().optional().describe(TOOL_INSTRUCTIONS.memory_session_messages.args.minTokens),
     },
     async execute(args, toolCtx) {
       const sessionId = toolCtx.sessionID;

@@ -2,6 +2,7 @@ import { tool } from "../tools/define-tool";
 import type { MemoryStore } from "../storage/sqlite";
 import { MemoryGet, MemoryFetch, MemorySet } from "./core";
 import { MemoryDrilldown, MemorySearch } from "./search";
+import { TOOL_INSTRUCTIONS } from "./tool-instructions";
 
 const HUB_LABEL = "fact:opencode-fractal-memory-hub";
 const HUB_TYPES = new Set(["fact", "decision", "lesson", "fix", "convention", "architecture", "knowledge", "skill", "playbook", "dot", "workflow", "concept", "research"]);
@@ -21,60 +22,20 @@ async function getHubId(store: MemoryStore, scope: "global" | "project" = "proje
 
 export function createProjectHubTool(store: MemoryStore) {
   const t = tool({
-    description: `PROJECT HUB — crystallized tool for **crystal-clear project structure knowledge** as a **fine-grained positioned network**. Use it exactly as instructed — position is everything.
-
-=== CRYSTALLIZED INSTRUCTIONS — FOLLOW EXACTLY ===
-
-1. PURPOSE (crystal-clear, not fuzzy): Store ONLY project-structure knowledge:
-   - Architecture decision + WHY (e.g. why SQLite vs Postgres, why Svelte 5 runes, why subprocess WASM)
-   - Project structure discovery (what lives where, how layers connect: storage→application→plugin→management/Svelte)
-   - Common mistakes & EXACT solution (error signature + fix file:line, verified)
-   - Convention / preference / pattern that future code MUST follow
-   → If it is not crystal-clear and positioned, it does NOT belong in hub (use memory event instead).
-
-2. POSITION IS CENTRAL — FINDING THE RIGHT NODE IS THE CORE TASK:
-   Hub is NOT a flat list. It is a **positioned network via parent_ids vectors**:
-   - L0 \`fact:opencode-fractal-memory-hub\` = root router
-   - L1 \`arch:*\`/\`convention:*\`/\`decision:*\` = structural map (e.g. arch:svelte-frontend, arch:storage-and-query-layers, convention:dev-install-and-cache)
-   - L2 \`lesson:*\`/\`fix:*\`/\`knowledge:*\` = leaves situated under their L1 parent
-   **Rule: New node belongs under its most specific parent, not hub root.**
-   - Svelte brain-smoothing lesson → parent_ids="arch:svelte-frontend,fact:opencode-fractal-memory-hub" (WRONG if only hub)
-   - BM25 keywords bug → parent_ids="arch:storage-and-query-layers,fact:..."
-   Wrong position = not found, even with perfect keywords. Finding the right position is more important than the content itself.
-
-3. MANDATORY 3-STEP BEFORE EVERY set:
-   a) project_hub(mode="search", query="<your topic>")  — find related hub nodes
-   b) project_hub(mode="network") — see current positioned map (hub + L1 + L2, capped 1.5KB)
-   c) Pick the most specific parent from (a)+(b). If none exists, FIRST create it: project_hub(set, label="arch:new-area", parent_ids="fact:opencode-fractal-memory-hub", ...), THEN place your node under it.
-
-4. WHEN vs memory — CHOOSE CORRECT TOOL:
-   - Structural knowledge (decision, structure, mistake/solution, convention) → project_hub set
-   - Episode/log/session trace → memory set type=event
-   - Question about structure/decision/error → project_hub search FIRST (not memory_search)
-
-5. EVERY hub node MUST be: crystal-clear (precise, verified file:line, no vague prose) + lean (1-2 line summary 150-220 chars, BM25 1×) + keywords (5-10 comma tokens, BM25×2, must include parent area terms) + correct parent_ids vector + file: tags. Sticky for hub/dot.
-
-MODES:
-  search — hub network only (parent_ids-boosted, summary+keywords lexical). Ex: project_hub(mode="search", query="svelte skeleton")
-  get/fetch/drilldown — by label (arch:..., decision:..., lesson:...) or id. Ex: project_hub(mode="get", label="arch:svelte-frontend")
-  set — create at correct position. Required: label (kebab, e.g. arch:..., decision:..., lesson:fix-...), content (crystal-clear what+why with file:line), type, summary, keywords, parent_ids (most specific parent, not just hub). Ex: project_hub(mode="set", label="fix:bm25-keywords", content="...", type="fix", summary="BM25 now indexes keywords ×2", keywords="bm25,keywords,search,hub", parent_ids="arch:storage-and-query-layers,fact:opencode-fractal-memory-hub")
-  network — hub digest (hub + positioned children, capped 1.5KB) — use to find correct parent position before set. Injected as [memory-plugin:hub] when enabled, but explicit network gives full map.
-
-TIPS: search → network → pick parent → set with correct parent_ids. If you skip step 3, the node will be buried and the tool will warn ⚠ only hub.
-`,
+    description: TOOL_INSTRUCTIONS.project_hub.description,
     args: {
-      mode: tool.schema.enum(["search", "get", "fetch", "set", "network", "drilldown"]).describe("Which hub operation"),
-      scope: tool.schema.enum(["global", "project", "all"]).optional().describe("Scope, default project"),
-      query: tool.schema.string().optional().describe("Search query for hub network (search mode)"),
-      label: tool.schema.string().optional().describe("Label for get/fetch/set (e.g. decision:use-svelte, lesson:bug-2026-09-06)"),
-      id: tool.schema.string().optional().describe("UUID for get"),
-      content: tool.schema.string().optional().describe("Crystal-clear what+why for project structure (verified, file:line)"),
-      type: tool.schema.string().optional().describe("Hub type: arch(=architecture)/fact/decision/lesson/fix/convention/knowledge/skill/playbook/dot/workflow — pick type that matches parent area"),
-      summary: tool.schema.string().optional().describe("Crystal-clear 1-2 line summary 150-220 chars — BM25 1× (auto-generated if omitted but explicit + positioned is better)"),
-      keywords: tool.schema.string().optional().describe("5-10 comma tokens for BM25 ×2 hub lexical search — must include parent area terms for positioning (auto-generated if omitted)"),
-      parent_ids: tool.schema.string().optional().describe("CRITICAL — comma parent_ids to correct position in hub network (most specific parent, e.g. arch:svelte-frontend,fact:opencode-fractal-memory-hub) — auto-adds hub root if omitted but specific parent is mandatory for fine-grained placement"),
-      importance: tool.schema.number().optional(),
-      limit: tool.schema.number().int().positive().optional(),
+      mode: tool.schema.enum(["search", "get", "fetch", "set", "network", "drilldown"]).describe(TOOL_INSTRUCTIONS.project_hub.args.mode),
+      scope: tool.schema.enum(["global", "project", "all"]).optional().describe(TOOL_INSTRUCTIONS.project_hub.args.scope),
+      query: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.query),
+      label: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.label),
+      id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.id),
+      content: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.content),
+      type: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.type),
+      summary: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.summary),
+      keywords: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.keywords),
+      parent_ids: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.parent_ids),
+      importance: tool.schema.number().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.importance),
+      limit: tool.schema.number().int().positive().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.limit),
     },
     async execute(args) {
       const mode = args.mode as string;
