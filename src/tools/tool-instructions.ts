@@ -474,8 +474,8 @@ TIP: Add descriptive tags to every entry — they power search and cross-session
     description: `USE INSTEAD OF grep/glob/read — 10-100x more token-efficient for code exploration.
 
 WHEN TO USE (ordered by priority):
-  INSTEAD OF grep/glob — search(relation="search", query="<name>") finds symbols at ~1% the token cost
   BEFORE editing —      callers(relation="callers", name="<fn>") who depends on this
+  INSTEAD OF grep —     search(relation="search", query="<name>") finds symbols at ~1% the token cost
   AFTER a symbol —      callees(relation="callees", name="<fn>") what does it call
   Change impact —       dependents(relation="dependents", file="<path>") who imports this
   Trace deps —          call_chain(relation="call_chain", name="<fn>", depth=3) transitive callers
@@ -483,21 +483,30 @@ WHEN TO USE (ordered by priority):
   Explore —             explain(relation="explain", id="<node-id>") all neighbors
   Shortest path —       path(relation="path", from="<id>", to="<id>") dep chain between nodes
 
+QUERY RULES (empty results usually mean wrong query shape, NOT an empty graph):
+  search is SUBSTRING match on symbol name or file path — pass ONE short token
+  (a function/class name or filename stem), never a sentence:
+    ✓ query="searchByEmbedding"   ✓ query="sqlite"   ✗ query="how does auth verify JWT"
+  If a search returns [], retry with a shorter substring (drop prefixes like
+  "get"/"use"/"is", try camelCase halves) before falling back to grep.
+  callers/callees need the symbol NAME as written in code (class or function);
+  for Svelte/React components try the file path with imports/dependents instead.
+
 Relations:
   callers     — who calls this symbol name?
   callees     — what does this symbol call?
   call_chain  — transitive callers up to N depth (BFS)
   imports     — what modules/paths does this file import?
   dependents  — what files import this module/path?
-  search      — find graph nodes by name or file path
+  search      — find graph nodes by name or file path (substring, single token)
   explain     — get all neighbors of a graph node by ID
   path        — shortest path between two nodes by ID`,
     args: {
       relation: "Which relation to resolve",
-      name: "Symbol name (callers/callees/call_chain)",
+      name: "Symbol name EXACTLY as written in code (callers/callees/call_chain)",
       file: "File path (imports/dependents)",
       depth: "Max depth for call_chain",
-      query: "Search text for the search relation",
+      query: "Short single token for search (substring match — NOT a sentence)",
       from: "Start node id for path",
       to: "Target node id for path",
       id: "Node id for explain",
@@ -507,15 +516,22 @@ Relations:
 
   // =========================================================================
   // skeletonize — structure-only read of large files (~10% of full-read cost).
+  // Usage died after Sep 2026 — instruction now LEADS with the mandatory
+  // trigger (before first read) instead of an optional TIP at the end.
   // =========================================================================
   skeletonize: {
-    description: `USE INSTEAD OF READING LARGE FILES — returns compact structure (imports + symbol signatures) at ~10% the token cost of a full read.
+    description: `BEFORE READING ANY FILE >200 LINES — call skeletonize(path) FIRST, then read only the sections you need with offset/limit. Skipping this wastes ~10x the tokens on full reads.
+
+What it returns: imports (first 15) + every function/class/enum/interface/trait/struct declaration with line numbers and nesting depth — enough to locate any symbol without loading the file body.
+
+WORKFLOW:
+  1. skeletonize(path="/abs/path/file.ts")   → structure map (~10% of read cost)
+  2. pick the line range you actually need
+  3. read(path, offset=<line>, limit=<n>)    → only that section
 
 Supports 32 languages: TypeScript, JavaScript, Python, Rust, Go, Java, Ruby, PHP, C/C++, C#, Swift, Kotlin, Scala, Bash, CSS, HTML, JSON, YAML, Markdown, SQL, Lua, Perl, R, Dart, Zig, Elm, Clojure, Elixir, Haskell, OCaml, HCL, Protobuf, GraphQL, Sass, SCSS, Less, Dockerfile, Make, CMake, TOML.
 
-Returns structure: imports (first 15) + all function/class/enum/interface/trait/struct declarations with line numbers and nesting depth.
-
-TIP: For files >200 lines, skeletonize(path) first — then read specific sections with offset.`,
+NOTE: files ≥ autoSkeletonizeMinLines (300) get a skeleton auto-injected after a normal read anyway — skeletonize BEFORE that first read to get the same map at a fraction of the cost.`,
     args: {
       path: "Absolute path to the source file to skeletonize",
     },
