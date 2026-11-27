@@ -73,6 +73,8 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
       category_filter: tool.schema.enum(["episodic", "semantic"]).optional().describe("Filter to specific memory category (episodic=fast decay, semantic=long-term)"),
       domain_filter: tool.schema.enum(["architecture", "operations", "knowledge", "rules", "history", "patterns", "preferences"]).optional().describe("Filter to specific memory domain"),
       type: tool.schema.enum(["storedcontext", "workflow"]).optional().describe("Filter by memory node type (e.g. storedcontext, workflow)"),
+      type_filter: tool.schema.string().optional().describe("Filter by node type — any type string (takes precedence over type)"),
+      tagsFilter: tool.schema.array(tool.schema.string()).optional().describe("Intersection filter — only nodes containing ALL tags"),
       project_name: tool.schema.string().optional().describe("Project to search (defaults to the current project)"),
     },
     async execute(args) {
@@ -89,6 +91,7 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
         domainFilter?: MemoryDomain;
         typeFilter?: MemoryNodeType;
         temporalHops?: number;
+        tagsFilter?: string[];
       } = {
         rerank: args.rerank ?? true,
       };
@@ -107,7 +110,9 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
       options.projectName = options.projectName ?? store.projectName;
       if (args.category_filter !== undefined) options.categoryFilter = args.category_filter;
       if (args.domain_filter !== undefined) options.domainFilter = args.domain_filter;
-      if (args.type !== undefined) options.typeFilter = args.type as MemoryNodeType;
+      if (args.type_filter !== undefined) options.typeFilter = args.type_filter as MemoryNodeType;
+      else if (args.type !== undefined) options.typeFilter = args.type as MemoryNodeType;
+      if (args.tagsFilter !== undefined) options.tagsFilter = args.tagsFilter;
       if (args.temporal_hops !== undefined && args.temporal_hops > 0) options.temporalHops = args.temporal_hops;
 
       let results = await searchNodes(store, generateEmbedding, args.query, {

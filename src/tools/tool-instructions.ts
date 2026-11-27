@@ -128,7 +128,7 @@ WHEN vs WHAT — decision per your task:
   Need full graph with sources? → drilldown (after search) or drilldown_query (keyword top-down).
 
 MODES — what + how + when + example:
-  search — Find memories by keyword. Use BEFORE any edit/bash/write. Params: query (required, concise), limit (default 5), tagsFilter (intersection), rerank, rerank_mode "keyword"|"cross-encoder", intent. Ex: memory(mode="search", query="auth flow", limit=5) or memory_search(query="auth flow"). Also via alias: memory_search(query="auth flow"). Workflow: search → if >50% match then drilldown/get → set/verify.
+  search — Find memories by keyword. Use BEFORE any edit/bash/write. Params: query (required, concise), limit (default 5), tagsFilter (intersection), rerank, rerank_mode "keyword"|"cross-encoder", task_intent. Ex: memory(mode="search", query="auth flow", limit=5) or memory_search(query="auth flow"). Also via alias: memory_search(query="auth flow"). Workflow: search → if >50% match then drilldown/get → set/verify.
   get — Get one node by UUID id (preferred) OR exact label. Scope defaults to project. Ex: memory(mode="get", id="6fb185e2-...") or memory_get(id="..."). Alias: memory_get.
   fetch — Quick lookup by exact label (sticky, dot:, rule:, fact:). Scope defaults to project. Ex: memory(mode="fetch", label="fact:svelte-stack") or memory_fetch(label="fact:svelte-stack").
   drilldown — Full context with fractal source chain for a node found via search. Param: label (exact) or id. Use AFTER search when relevance >50%. Ex: memory(mode="drilldown", label="fact:opencode-fractal-memory-hub").
@@ -182,10 +182,14 @@ TIPS:
       temporal_hops: "Multi-hop temporal expansion depth (0=off, 1-5 for depth)",
       rerank: "Re-rank results (default true)",
       rerank_mode: "Rerank strategy: keyword (default) or cross-encoder (local ONNX model, better relevance)",
+      tagsFilter: "Intersection filter — only nodes containing ALL tags (search)",
+      subtask: "Coding phase of this query: analysis/localization/editing/validation — boosts memories captured in the same phase",
+      task_intent: "8-way task intent of this query (debug/implement/understand/plan/verify/research/decide/reflect) — boosts matching nodes (requires ranking.featureWeights.intent > 0)",
+      domain_filter: "Filter to specific memory domain (architecture/operations/knowledge/rules/history/patterns/preferences)",
       expand_links: "Expand results with wiki-linked nodes (default true)",
       expand_temporal: "Expand results with temporally adjacent nodes (conversation flow)",
       category_filter: "Filter to specific memory category (episodic=fast decay, semantic=long-term)",
-      type_filter: "Filter by memory node type",
+      type_filter: "Filter by node type in search/list (e.g. storedcontext, workflow, lesson, fact)",
       project_name: "Filter to a specific project (if omitted, searches both global and project scopes)",
       max_depth: "Maximum drilldown depth (default 10)",
       max_results: "Maximum results to return (default 20)",

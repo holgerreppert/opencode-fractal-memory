@@ -37,18 +37,23 @@ export function MemoryList(store: MemoryStore) {
     args: {
       scope: tool.schema.enum(["all", "global", "project"]).optional(),
       level: tool.schema.number().int().nonnegative().optional(),
+      limit: tool.schema.number().int().positive().optional().describe("Max nodes to return (default 50)"),
+      type_filter: tool.schema.string().optional().describe("Only return nodes of this type (e.g. storedcontext, lesson)"),
       project_name: tool.schema.string().optional().describe("Filter to a specific project (if omitted, searches both global and project scopes)"),
     },
     async execute(args) {
       const scope = normalizeScope(args.scope);
       const level = args.level as import("../memory").MemoryNodeLevel | undefined;
       const projectName = args.project_name ?? (scope === "project" ? store.projectName : undefined);
-      const nodes = await store.listNodes(scope, level, undefined, undefined, undefined, projectName);
-      if (nodes.length === 0) {
-        return "No memory nodes found.";
+      const limit = typeof args.limit === "number" && args.limit > 0 ? args.limit : 50;
+      const nodes = await store.listNodes(scope, level, limit, 0, false, projectName);
+      const typeFilter = args.type_filter as string | undefined;
+      const filtered = typeFilter ? nodes.filter((n) => n.type === typeFilter) : nodes;
+      if (filtered.length === 0) {
+        return typeFilter ? `No memory nodes found with type=${typeFilter}.` : "No memory nodes found.";
       }
 
-      const result = nodes
+      const result = filtered
         .map(
           (n) =>
             `${n.scope}:${n.id} ${n.label ? `(label: ${n.label})` : ""}\n  level=${n.level} importance=${n.importance.toFixed(2)} access=${n.accessCount}\n  type=${n.type ?? "none"} domain=${n.domain ?? "unset"}\n  ${n.content.slice(0, 100)}${n.content.length > 100 ? "..." : ""}`,
