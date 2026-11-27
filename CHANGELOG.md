@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.8.7
 - **Single-source tool instructions** (`8651415`, `src/tools/tool-instructions.ts`): every agent-facing tool description + arg `.describe()` now lives in one typed `TOOL_INSTRUCTIONS` record — tool modules (`src/plugin/tools.ts`, `src/tools/consolidated/*`, `graph.ts`, `project-hub.ts`, `expand.ts`, `session-messages.ts`, `context-compress.ts`, `skeletonize.ts`) import it instead of inlining text (13 files rewired). Describes on internal handler factories (core.ts, search.ts, stats.ts) are dead text — never registered with the runtime — and are excluded.
 - **Forgiving tool fixes** (`2ab2ba1`, `ab00ce5`, `0dab1cd`, `3c5ae41`): `archivecontext` `topic` made optional (schema rejected content-only calls) and `messageId`/`messageIds` made real (the nudge advertised a nonexistent arg); previously-promised-but-ignored args wired up (`tagsFilter`, `task_intent`, `type_filter`, list limits); missing arg describes added; `0-1 importance` corrected to the real 0–2 scale; `searchNodes` zero-hit abandonment fixed via token-wise fallback ranked by hit count.
 - **graph/skeletonize revival** (`24a584c`): instructions lead with mandatory triggers (skeletonize before first read >200 lines; single-token/substring `graph` query rules), and graph-search-hint now matches `shell` (was `bash`-only — dead since the opencode 2.x rename) and emits concrete `graph(...)`/`skeletonize(path)` call shapes.
