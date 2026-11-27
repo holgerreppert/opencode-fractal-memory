@@ -1,4 +1,5 @@
 import type { PluginHooks, ToolAfterEvent } from "./types";
+import { isCommandTool } from "./command-tool";
 import { memLog } from "../../logging";
 import { compressReadOutput, compressGlobOutput, compressEditOutput } from "../../application/tool-compression";
 
@@ -9,7 +10,7 @@ export function createNonBashCompressionHandler(): PluginHooks {
       const out = event as unknown as { output?: string; metadata?: Record<string, unknown> };
       const tool = input.tool;
 
-      if (!tool || tool === "bash") return;
+      if (!tool || isCommandTool(tool)) return;
 
       const raw = (out.output ?? "") as string;
       if (!raw || raw.length < 80) return;

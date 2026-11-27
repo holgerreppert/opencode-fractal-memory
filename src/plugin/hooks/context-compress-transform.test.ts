@@ -198,7 +198,7 @@ describe("createContextCompressTransformHandler", () => {
       makeMessage("msg-1", "user", "run the command"),
       {
         id: "msg-2", role: "assistant",
-        parts: [{ type: "tool", tool: "bash", state: { status: "completed", output: bigOutput, input: { command: "ls" } } }],
+        parts: [{ type: "tool", tool: "shell", state: { status: "completed", output: bigOutput, input: { command: "ls" } } }],
       },
       makeMessage("msg-3", "user", "continue"),
     ] };
@@ -311,7 +311,7 @@ describe("createContextCompressTransformHandler", () => {
       makeMessage("msg-3", "user", "run the command"),
       {
         id: "msg-4", role: "assistant",
-        parts: [{ type: "tool", tool: "bash", state: { status: "completed", output: bigText, input: { command: "ls" } } }],
+        parts: [{ type: "tool", tool: "shell", state: { status: "completed", output: bigText, input: { command: "ls" } } }],
       },
     ];
     const output = { messages };

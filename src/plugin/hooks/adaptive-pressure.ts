@@ -1,4 +1,5 @@
 import type { MemConfig } from "../../infrastructure/config/config";
+import { isCommandTool } from "./command-tool";
 import {
   resetPressureState,
   recordOutput,
@@ -20,7 +21,7 @@ export function createAdaptivePressureHandler(config: MemConfig): PluginHooks {
       const input = event as unknown as { tool?: string; args?: { command?: string } };
       const out = event as unknown as { output?: string; metadata?: Record<string, unknown> };
 
-      if (input.tool !== "bash") return;
+      if (!isCommandTool(input.tool)) return;
 
       const raw = (out.output ?? "") as string;
       if (!raw) return;

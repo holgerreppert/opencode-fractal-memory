@@ -1,4 +1,5 @@
 import type { MemConfig } from "../../infrastructure/config/config";
+import { isCommandTool } from "./command-tool";
 import { memLog } from "../../logging";
 import { createToolDedupCache, type ToolDedupConfig } from "../../application/tool-dedup";
 import type { PluginHooks, ToolAfterEvent, ToolBeforeEvent } from "./types";
@@ -26,7 +27,7 @@ export function createToolDedupHandler(config: MemConfig): PluginHooks {
 
       if (out.metadata?.deduped) return;
 
-      if (!input.tool || input.tool === "bash") return;
+      if (!input.tool || isCommandTool(input.tool)) return;
 
       const raw = (out.output ?? "") as string;
 

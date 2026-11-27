@@ -1,4 +1,5 @@
 import { ensureBackgroundGraph, getActiveGraph } from "../../application/graph/build";
+import { isCommandTool } from "./command-tool";
 import { searchNodes } from "../../application/graph/query";
 import type { MemConfig } from "../../infrastructure/config/config";
 import { recordInjection } from "../../application/injection-visibility";
@@ -35,7 +36,7 @@ export function createGraphSearchHintHandler(config: MemConfig, directory: strin
 
       if (SEARCH_TOOLS.has(tool)) {
         query = (input.args?.query ?? input.args?.pattern ?? input.args?.text ?? "") as string;
-      } else if (tool === "bash" || tool === "shell") {
+      } else if (isCommandTool(tool)) {
         // opencode 2.x renamed the bash tool to "shell" — match both or hints
         // silently stop firing for command-line searches (regression Oct 2026).
         const command = (input.args?.command ?? "") as string;

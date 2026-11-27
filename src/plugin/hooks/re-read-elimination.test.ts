@@ -95,7 +95,7 @@ describe("createReReadEliminationHandler — tool.after serve + cache", () => {
   test("does not touch non-read tools", async () => {
     const handler = createReReadEliminationHandler(makeConfig(true));
     const out: { output?: string; metadata?: Record<string, unknown> } = { output: "x" };
-    await handler["tool.execute.after"]!({ tool: "bash", args: { command: "ls" }, sessionID: "s1", callID: "c1" }, out);
+    await handler["tool.execute.after"]!({ tool: "shell", args: { command: "ls" }, sessionID: "s1", callID: "c1" }, out);
     expect(out.output).toBe("x");
     expect(out.metadata).toBeUndefined();
   });

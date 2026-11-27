@@ -157,7 +157,7 @@ describe("plugin registration", () => {
     });
 
     const event = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "ses_1",
       id: "call_1",
       input: {},
@@ -183,7 +183,7 @@ describe("plugin registration", () => {
     });
 
     const event = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "ses_1",
       id: "call_1",
       input: {},

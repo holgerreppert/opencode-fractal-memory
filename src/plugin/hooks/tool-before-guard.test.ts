@@ -101,7 +101,7 @@ describe("createToolBeforeGuardHandler — tool.before rewrite", () => {
   test("rewrites args.command in tool.before (output shape)", async () => {
     const handler = createToolBeforeGuardHandler();
     const event = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "b1",
       callID: "c1",
       args: { command: 'rg -rn "flattenStructure" src/' },
@@ -113,7 +113,7 @@ describe("createToolBeforeGuardHandler — tool.before rewrite", () => {
   test("rewrites args.command carried on the event", async () => {
     const handler = createToolBeforeGuardHandler();
     const event = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "b1b",
       callID: "c1b",
       args: { command: 'rg -rn "flattenStructure" src/' },
@@ -122,7 +122,7 @@ describe("createToolBeforeGuardHandler — tool.before rewrite", () => {
     expect(event.args.command).toBe('rg -n "flattenStructure" src/');
   });
 
-  test("does not touch non-bash tools", async () => {
+  test("does not touch non-shell tools", async () => {
     const handler = createToolBeforeGuardHandler();
     const event = { tool: "read", sessionID: "b2", callID: "c2", args: { filePath: "a.ts" } };
     await handler["tool.execute.before"]!(event);
@@ -132,7 +132,7 @@ describe("createToolBeforeGuardHandler — tool.before rewrite", () => {
   test("does not mutate correct commands", async () => {
     const handler = createToolBeforeGuardHandler();
     const event = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "b3",
       callID: "c3",
       args: { command: 'rg -n "foo" src/' },
@@ -144,14 +144,14 @@ describe("createToolBeforeGuardHandler — tool.before rewrite", () => {
   test("appends auto-correct note in tool.after after a rewrite", async () => {
     const handler = createToolBeforeGuardHandler();
     const beforeEvent = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "b4",
       callID: "c4",
       args: { command: 'rg -rn "x" src/' },
     };
     await handler["tool.execute.before"]!(beforeEvent);
     const afterEvent = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "b4",
       callID: "c4",
       args: { command: beforeEvent.args.command as string },
@@ -166,10 +166,10 @@ describe("createToolBeforeGuardHandler — tool.before rewrite", () => {
 });
 
 describe("createToolBeforeGuardHandler — tool.after delivery", () => {
-  test("appends rg-footgun hint to bash output", async () => {
+  test("appends rg-footgun hint to shell output", async () => {
     const handler = createToolBeforeGuardHandler();
     const event = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "s1",
       callID: "c1",
       args: { command: 'rg -rn "flattenStructure" src/' },
@@ -184,7 +184,7 @@ describe("createToolBeforeGuardHandler — tool.after delivery", () => {
   test("creates output when undefined", async () => {
     const handler = createToolBeforeGuardHandler();
     const event = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "s2",
       callID: "c2",
       args: { command: 'rg -rn "x" src/' },
@@ -194,7 +194,7 @@ describe("createToolBeforeGuardHandler — tool.after delivery", () => {
     expect(event.output).toContain("[rg-footgun]");
   });
 
-  test("does not touch non-bash tools", async () => {
+  test("does not touch non-shell tools", async () => {
     const handler = createToolBeforeGuardHandler();
     const event = {
       tool: "read",
@@ -207,10 +207,10 @@ describe("createToolBeforeGuardHandler — tool.after delivery", () => {
     expect(event.output).toBe("file content");
   });
 
-  test("does not touch bash without the footgun", async () => {
+  test("does not touch shell without the footgun", async () => {
     const handler = createToolBeforeGuardHandler();
     const event = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "s4",
       callID: "c4",
       args: { command: 'rg -n "foo" src/' },
@@ -224,7 +224,7 @@ describe("createToolBeforeGuardHandler — tool.after delivery", () => {
     const handler = createToolBeforeGuardHandler();
     for (let i = 1; i <= 3; i++) {
       const event = {
-        tool: "bash",
+        tool: "shell",
         sessionID: "s5",
         callID: `c${i}`,
         args: { command: 'rg -rn "x" src/' },
@@ -234,7 +234,7 @@ describe("createToolBeforeGuardHandler — tool.after delivery", () => {
       expect(event.output).toContain("[rg-footgun]");
     }
     const out4 = {
-      tool: "bash",
+      tool: "shell",
       sessionID: "s5",
       callID: "c4",
       args: { command: 'rg -rn "x" src/' },
