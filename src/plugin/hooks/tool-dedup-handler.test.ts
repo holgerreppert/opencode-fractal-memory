@@ -57,11 +57,11 @@ describe("createToolDedupHandler", () => {
     expect(output2.output).toBe("y".repeat(30));
   });
 
-  test("skips bash tool", async () => {
+  test("skips shell tool", async () => {
     const config = makeConfig();
     const handler = createToolDedupHandler(config);
     const after = handler["tool.execute.after"];
-    const output = { tool: "bash", sessionID: "s", callID: "c2", args: { command: "ls" }, output: "some result", metadata: {} as Record<string, unknown> };
+    const output = { tool: "shell", sessionID: "s", callID: "c2", args: { command: "ls" }, output: "some result", metadata: {} as Record<string, unknown> };
     await after!(output);
     expect(output.metadata.deduped).toBeUndefined();
   });

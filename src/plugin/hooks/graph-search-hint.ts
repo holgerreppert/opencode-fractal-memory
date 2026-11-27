@@ -1,4 +1,5 @@
 import { ensureBackgroundGraph, getActiveGraph } from "../../application/graph/build";
+import { isCommandTool } from "./command-tool";
 import { searchNodes } from "../../application/graph/query";
 import type { MemConfig } from "../../infrastructure/config/config";
 import { recordInjection } from "../../application/injection-visibility";
@@ -35,7 +36,9 @@ export function createGraphSearchHintHandler(config: MemConfig, directory: strin
 
       if (SEARCH_TOOLS.has(tool)) {
         query = (input.args?.query ?? input.args?.pattern ?? input.args?.text ?? "") as string;
-      } else if (tool === "bash") {
+      } else if (isCommandTool(tool)) {
+        // opencode 2.x renamed the bash tool to "shell" — match both or hints
+        // silently stop firing for command-line searches (regression Oct 2026).
         const command = (input.args?.command ?? "") as string;
         const extracted = extractBashQuery(command);
         if (extracted) query = extracted;
@@ -57,7 +60,7 @@ export function createGraphSearchHintHandler(config: MemConfig, directory: strin
         return `${m.label} (${m.kind ?? m.type})${loc}`;
       });
 
-      const hint = `\n\n# Also in code graph: ${suggestions.join(", ")} — use skeletonize(path) or graph(explain, id=...) for details`;
+      const hint = `\n\n# Also in code graph: ${suggestions.join(", ")} — trace usage with graph(relation="callers", name="${suggestions[0]?.split(" ")[0] ?? "symbol"}") or see structure with skeletonize(path)`;
 
       writeGraphLog("info", "Search hint injected", { tool: input.tool, query, matches: matches.length });
       recordInjection(config, "graph-search-hint", `${suggestions.length} symbol(s) for "${query}" (${input.tool})`);

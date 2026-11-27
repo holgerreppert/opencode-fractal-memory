@@ -3,7 +3,7 @@ import type { MemoryScope, MemoryStore } from "../storage/sqlite";
 import { generateEmbedding } from "../infrastructure/llm/embeddings";
 import { memLog, getSessionId } from "../logging";
 import { onNodeCreated } from "../storage/auto-edges";
-import { resolveNode, resolveNodeByLabel, wrapWithContextWarning, wrapWithTracking, normalizeScope } from "./shared";
+import { resolveNode, resolveNodeByLabel, wrapWithContextWarning, wrapWithTracking, normalizeScope, stripScopePrefix } from "./shared";
 
 // Try to generate embedding, returning null on failure instead of throwing
 async function tryGenerateEmbedding(
@@ -37,18 +37,23 @@ export function MemoryList(store: MemoryStore) {
     args: {
       scope: tool.schema.enum(["all", "global", "project"]).optional(),
       level: tool.schema.number().int().nonnegative().optional(),
+      limit: tool.schema.number().int().positive().optional().describe("Max nodes to return (default 50)"),
+      type_filter: tool.schema.string().optional().describe("Only return nodes of this type (e.g. storedcontext, lesson)"),
       project_name: tool.schema.string().optional().describe("Filter to a specific project (if omitted, searches both global and project scopes)"),
     },
     async execute(args) {
       const scope = normalizeScope(args.scope);
       const level = args.level as import("../memory").MemoryNodeLevel | undefined;
       const projectName = args.project_name ?? (scope === "project" ? store.projectName : undefined);
-      const nodes = await store.listNodes(scope, level, undefined, undefined, undefined, projectName);
-      if (nodes.length === 0) {
-        return "No memory nodes found.";
+      const limit = typeof args.limit === "number" && args.limit > 0 ? args.limit : 50;
+      const nodes = await store.listNodes(scope, level, limit, 0, false, projectName);
+      const typeFilter = args.type_filter as string | undefined;
+      const filtered = typeFilter ? nodes.filter((n) => n.type === typeFilter) : nodes;
+      if (filtered.length === 0) {
+        return typeFilter ? `No memory nodes found with type=${typeFilter}.` : "No memory nodes found.";
       }
 
-      const result = nodes
+      const result = filtered
         .map(
           (n) =>
             `${n.scope}:${n.id} ${n.label ? `(label: ${n.label})` : ""}\n  level=${n.level} importance=${n.importance.toFixed(2)} access=${n.accessCount}\n  type=${n.type ?? "none"} domain=${n.domain ?? "unset"}\n  ${n.content.slice(0, 100)}${n.content.length > 100 ? "..." : ""}`,
@@ -66,13 +71,13 @@ export function MemorySet(store: MemoryStore) {
     description: "Create or update a memory node. If label is provided and a node with that label exists, updates it instead of creating new. Embeddings are auto-generated for semantic search (use no_embedding=true to disable). Use sticky=true to prevent a node from being compressed. Use type='dot' to store Graphviz DOT source (rendered as ◈ Open Diagram in management app; label must start with 'dot:'). **MANDATORY: every node must have a short summary (1-2 lines, 150-220 chars) and keywords (5-10 comma-separated tokens) — both are BM25-indexed (keywords ×2 weight) for hub network search; auto-generated if omitted but explicit is preferred.** Worth storing: architecture decisions (why), bug root causes, project conventions, user preferences, config workarounds, anti-patterns, dot diagrams for architecture/code-flow. Skip: code content (already in files), verbose logs, ephemeral chat details.",
     args: {
       scope: tool.schema.enum(["global", "project"]).optional(),
-      label: tool.schema.string().optional(),
+      label: tool.schema.string().optional().describe("Unique label, e.g. fact:auth-decision — bare label only, never prefix project:/global:"),
       content: tool.schema.string(),
       summary: tool.schema.string().optional().describe("Short 1-2 line summary (150-220 chars) — BM25-indexed; auto-generated from first sentence if omitted"),
       keywords: tool.schema.string().optional().describe("Comma-separated keywords (5-10 tokens, e.g. 'svelte,skeleton,AppShell,brain,GLBLoader') — BM25-indexed ×2 weight for hub network lexical search; auto-generated from content+label if omitted"),
       level: tool.schema.number().int().nonnegative().optional(),
       parent_ids: tool.schema.string().optional(),
-      importance: tool.schema.number().optional(),
+      importance: tool.schema.number().optional().describe("Importance on a 0-2 scale (default 0.5) — NOT 0-100; out-of-range values are clamped"),
       type: tool.schema.enum(["event", "episode", "concept", "summary", "core", "note", "skill", "playbook", "fact", "lesson", "knowledge", "storedcontext", "contexthistory", "dot", "workflow"]).optional().describe("Node type. 'dot' = Graphviz DOT source (label must start with 'dot:', forces sticky, no embedding). 'workflow' = transferable procedure/insight. 'lesson' = distilled failure. 'knowledge' = work summary."),
       domain: tool.schema.enum(["architecture", "operations", "knowledge", "rules", "history", "patterns", "preferences"]).optional().describe("Domain for memory classification — auto-derived from type if omitted"),
       ttl_days: tool.schema.number().int().min(0).optional(),
@@ -97,8 +102,10 @@ export function MemorySet(store: MemoryStore) {
       }
       
       if (args.label) {
+        // Forgiving: accept "project:x"/"global:x" written as one string.
+        const label = stripScopePrefix(args.label);
         try {
-          const existing = await store.getNodeByLabel(scope, args.label);
+          const existing = await store.getNodeByLabel(scope, label);
           const embedding = noEmbedding ? null : await tryGenerateEmbedding(args.content, "Failed to regenerate embedding on update");
           const updates: Parameters<typeof store.updateNode>[1] = {
             content: normalizeContent(args.content),
@@ -128,17 +135,21 @@ export function MemorySet(store: MemoryStore) {
       
       const parentIds = args.parent_ids ? args.parent_ids.split(",").map(s => s.trim()).filter(Boolean) : null;
       const embedding = noEmbedding ? null : await tryGenerateEmbedding(args.content, "Failed to generate embedding");
-      
+      // Forgiving: agents pass 0-100 or 0-1 scales; schema max is 2. Clamp
+      // instead of failing the whole set with "importance too_big".
+      const rawImportance = args.importance ?? 0.5;
+      const importance = Math.min(2, Math.max(0, rawImportance));
+
       const node = await store.createNode({
         scope,
-        label: args.label,
+        label: args.label ? stripScopePrefix(args.label) : args.label,
         content: normalizeContent(args.content),
         summary: args.summary ?? null,
         keywords: (args as unknown as { keywords?: string | null }).keywords ?? null,
         level: (args.level ?? 0) as 0 | 1 | 2 | 3 | 4 | 5,
         parentIds,
         embedding,
-        importance: args.importance ?? 0.5,
+        importance,
         type: args.type ?? null,
         domain: args.domain as "architecture" | "operations" | "knowledge" | "rules" | "history" | "patterns" | "preferences" | null | undefined,
         metadata,
@@ -161,11 +172,11 @@ export function MemorySet(store: MemoryStore) {
 
 export function MemoryRate(store: MemoryStore) {
   const t = tool({
-    description: "Mark a memory node as helpful (helpful=true: timesHelpful +1) or unhelpful (helpful=false: usefulness −0.5, floored at 0), and optionally set its usefulness score (0-5, wins over the vote).",
+    description: "Mark a memory node as helpful (helpful=true: timesHelpful +1) or unhelpful (helpful=false: usefulness −0.5, floored at 0), and optionally set its usefulness score (0-5, wins over the vote). Identify the node by label (exact, no project:/global: prefix) or id — at least one is required.",
     args: {
-      id: tool.schema.string().optional(),
-      label: tool.schema.string().optional(),
-      scope: tool.schema.enum(["global", "project"]).optional(),
+      id: tool.schema.string().optional().describe("Node UUID (preferred) — from search results"),
+      label: tool.schema.string().optional().describe("Exact label as stored, e.g. rule:mandatory:memory — do NOT prepend project:/global:"),
+      scope: tool.schema.enum(["global", "project"]).optional().describe("Scope of the node (default project) — separate from the label"),
       helpful: tool.schema.boolean().optional(),
       usefulness_score: tool.schema.number().min(0).max(5).optional(),
     },
@@ -209,11 +220,11 @@ export function MemoryRate(store: MemoryStore) {
 export function MemoryGet(store: MemoryStore) {
   const t = tool({
     description:
-      "Get a memory node. Use `id` (UUID shown in search results — NOT the label) OR `label` (e.g. `fact:opencode-fractal-memory-hub`). Default scope: project. For labels, pass scope explicitly when the node is global.",
+      "Get a memory node. Use `id` (UUID shown in search results — NOT the label) OR `label` (e.g. `fact:opencode-fractal-memory-hub`). Pass the label EXACTLY as stored — never prepend `project:`/`global:` (scope is the separate `scope` arg). Default scope: project. For labels, pass scope explicitly when the node is global. Not found? Run memory(mode=\"search\") and copy the returned label verbatim.",
     args: {
-      id: tool.schema.string().optional(),
-      label: tool.schema.string().optional(),
-      scope: tool.schema.enum(["global", "project"]).optional(),
+      id: tool.schema.string().optional().describe("Node UUID (preferred) — from search/list results"),
+      label: tool.schema.string().optional().describe("Exact label as stored, e.g. rule:mandatory:memory — do NOT prepend project:/global:"),
+      scope: tool.schema.enum(["global", "project"]).optional().describe("Scope of the node (default project) — separate from the label"),
     },
     async execute(args) {
       const node = await resolveNode(store, args);
@@ -240,16 +251,18 @@ ${node.content}${node.summary ? "\n\nSummary:\n" + node.summary : ""}${keywords 
 
 export function MemoryFetch(store: MemoryStore) {
   const t = tool({
-    description: `Fetch a specific memory node by exact label (default scope: project — pass scope="global" for global nodes). File summaries are stored with label prefix 'file:' — use memory(mode="search", query="file:<filename>") to find them.`,
+    description: `Fetch a specific memory node by exact label (default scope: project — pass scope="global" for global nodes). Pass the label EXACTLY as stored — never prepend "project:"/"global:" (scope is a separate arg). File summaries are stored with label prefix 'file:' — use memory(mode="search", query="file:<filename>") to find them.`,
     args: {
-      label: tool.schema.string(),
-      scope: tool.schema.enum(["global", "project"]).optional(),
+      label: tool.schema.string().optional().describe("Exact label as stored, e.g. rule:mandatory:memory — do NOT prepend project:/global:"),
+      scope: tool.schema.enum(["global", "project"]).optional().describe("Scope of the node (default project) — separate from the label"),
     },
     async execute(args) {
       const scope = args.scope ?? "project";
-      
+      // Forgiving: accept "project:x"/"global:x" written as one string.
+      const label = stripScopePrefix(args.label ?? "");
+
       try {
-        const node = await store.getNodeByLabel(scope, args.label);
+        const node = await store.getNodeByLabel(scope, label);
         
         const recencyScore = node.lastAccessed 
           ? Math.exp(-(Date.now() - node.lastAccessed.getTime()) / (1000 * 60 * 60 * 24))
@@ -281,13 +294,14 @@ export function MemoryFetch(store: MemoryStore) {
       } catch {
         const allNodes = await store.listNodes("all");
         const similar = allNodes
-          .filter(n => n.label?.toLowerCase().includes(args.label.toLowerCase()))
+          .filter(n => n.label?.toLowerCase().includes(label.toLowerCase()))
           .slice(0, 3)
           .map(n => n.label);
         
         return JSON.stringify({
           success: false,
           error: `Memory node not found: ${args.label}`,
+          hint: "Pass the label exactly as stored (no project:/global: prefix). Use memory(mode=\"search\") to find it.",
           suggestions: similar.length > 0 ? similar : undefined
         }, null, 2);
       }
@@ -298,13 +312,13 @@ export function MemoryFetch(store: MemoryStore) {
 
 export function MemoryReplace(store: MemoryStore) {
   const t = tool({
-    description: "Replace content in a memory node.",
+    description: "Replace content in a memory node. MANDATORY FIRST STEP: re-read the node with memory(mode=\"get\") / memory_fetch and copy oldText EXACTLY (whitespace included) — content changes between reads, and a stale oldText is the #1 failure of this tool. oldText must match the current content verbatim (line-by-line fuzzy match as fallback).",
     args: {
-      id: tool.schema.string().optional(),
-      label: tool.schema.string().optional(),
-      scope: tool.schema.enum(["global", "project"]).optional(),
-      oldText: tool.schema.string(),
-      newText: tool.schema.string(),
+      id: tool.schema.string().optional().describe("Node UUID — from search results"),
+      label: tool.schema.string().optional().describe("Exact label as stored — do NOT prepend project:/global:"),
+      scope: tool.schema.enum(["global", "project"]).optional().describe("Scope of the node (default project) — separate from the label"),
+      oldText: tool.schema.string().describe("EXACT current text to replace — copy verbatim from a fresh memory_get, do not reconstruct from memory"),
+      newText: tool.schema.string().describe("Replacement text"),
     },
     async execute(args) {
       const node = await resolveNode(store, args);

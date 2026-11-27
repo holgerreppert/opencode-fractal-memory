@@ -5,7 +5,7 @@ import { predictiveRateToolCall } from "../../application";
 import { lastSearchResults } from "../../tools/shared";
 import type { PluginHooks, ToolAfterEvent } from "./types";
 
-const FOLLOWUP_TOOLS = new Set(["edit", "bash", "write", "replace", "create"]);
+const FOLLOWUP_TOOLS = new Set(["edit", "shell", "write", "replace", "create"]);
 
 export function createRecordingHandler(store: MemoryStore, config: MemConfig): PluginHooks {
   return {

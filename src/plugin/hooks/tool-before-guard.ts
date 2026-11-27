@@ -1,4 +1,5 @@
 import type { PluginHooks, ToolAfterEvent, ToolBeforeEvent } from "./types";
+import { isCommandTool } from "./command-tool";
 import { memLog } from "../../logging";
 
 const MAX_HINTS_PER_SESSION = 3;
@@ -72,7 +73,7 @@ export function createToolBeforeGuardHandler(): PluginHooks {
     "tool.execute.before": async (event: ToolBeforeEvent) => {
       const input = event as unknown as { tool?: string; args?: Record<string, unknown>; sessionID?: string; callID?: string };
       const tool = input.tool;
-      if (tool !== "bash") return;
+      if (!isCommandTool(tool)) return;
       // `args` may be passed via input (observed live) or output (per the
       // tool-definition `{ args }` shape) — read from either.
       const out = event as unknown as { args?: Record<string, unknown> };
@@ -104,7 +105,7 @@ export function createToolBeforeGuardHandler(): PluginHooks {
     "tool.execute.after": async (event: ToolAfterEvent) => {
       const input = event as unknown as { tool?: string; args?: Record<string, unknown>; sessionID?: string; callID?: string };
       const tool = input.tool;
-      if (tool !== "bash") return;
+      if (!isCommandTool(tool)) return;
       memLog("info", "rg-footgun", "tool.after entered", { tool: tool ?? "?", sessionID: input.sessionID ?? "?" });
       const command = (input.args?.command ?? "") as string;
       memLog("info", "rg-footgun", "bash command seen", { cmd: command.slice(0, 80) });

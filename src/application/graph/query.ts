@@ -314,14 +314,30 @@ export function getFileContext(graph: CodeGraph, filePath: string): FileContextR
 }
 
 export function searchNodes(graph: CodeGraph, query: string): SearchResult[] {
-  const q = query.toLowerCase();
+  const q = query.toLowerCase().trim();
   const results: SearchResult[] = [];
   const g = graph.graph as any;
+  const matches = (n: NodeData) => n.label.toLowerCase().includes(q) || !!n.file?.toLowerCase().includes(q);
   g.forEachNode((id: string, attrs: any) => {
     const n = attrs as unknown as NodeData;
-    if (n.label.toLowerCase().includes(q) || n.file?.toLowerCase().includes(q)) {
+    if (matches(n)) {
       results.push({ id, label: n.label, type: n.type, kind: n.kind, file: n.file, line: n.line });
     }
   });
-  return results;
+  if (results.length > 0 || !q) return results;
+
+  // Forgiving fallback: multi-word queries (the agent sometimes passes a whole
+  // phrase) never substring-match a single symbol — retry token-wise so a
+  // sentence like "session idle handler" still finds session_idle/handler.
+  const tokens = q.split(/[^a-z0-9]+/).filter(t => t.length >= 3);
+  if (tokens.length < 2) return results;
+  const scored: Array<{ r: SearchResult; hits: number }> = [];
+  g.forEachNode((id: string, attrs: any) => {
+    const n = attrs as unknown as NodeData;
+    const hay = `${n.label} ${n.file ?? ""}`.toLowerCase();
+    const hits = tokens.filter(t => hay.includes(t)).length;
+    if (hits > 0) scored.push({ r: { id, label: n.label, type: n.type, kind: n.kind, file: n.file, line: n.line }, hits });
+  });
+  scored.sort((a, b) => b.hits - a.hits);
+  return scored.map(s => s.r);
 }

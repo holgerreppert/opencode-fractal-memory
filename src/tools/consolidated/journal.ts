@@ -4,11 +4,12 @@ import type { JournalStore, JournalContext } from "../../application/journal";
 import { JournalWrite, JournalRead, JournalSearch } from "../journal";
 import { migrateJournalFiles } from "./journal-migrate";
 import type { ToolDefinition } from "../define-tool";
+import { TOOL_INSTRUCTIONS } from "../tool-instructions";
 
 export function createJournalTool(store: JournalStore | null, ctx: JournalContext, memoryStore?: MemoryStore | undefined) {
   if (!store) {
     const t = tool({
-      description: "Journal tool — journal is disabled in config.",
+      description: TOOL_INSTRUCTIONS.journalDisabled.description,
       args: { mode: tool.schema.enum(["write", "read", "search", "migrate"]) },
       async execute() {
         return "Journal is not enabled. Enable `journal.enabled` in opencode-mem.json config.";
@@ -43,29 +44,17 @@ export function createJournalTool(store: JournalStore | null, ctx: JournalContex
   };
 
   const t = tool({
-    description: `AFTER COMPLETING SIGNIFICANT TASKS: preserve decisions and context across sessions.
-
-MODES:
-  write   — Create a new journal entry. USE AFTER completing significant tasks
-  read    — Read a specific journal entry by ID
-  search  — Search entries by semantic similarity, tags, or project
-  migrate — Import existing file-based journal entries into memory nodes
-
-WORKFLOW:
-  write (capture) → search (find) → read (review)
-
-TIP: journal(mode="write") after every significant task — ensures session continuity.
-TIP: Add descriptive tags to every entry — they power search and cross-session retrieval.`,
+    description: TOOL_INSTRUCTIONS.journal.description,
     args: {
-      mode: tool.schema.enum(["write", "read", "search", "migrate"]).describe("Which journal operation to perform"),
-      title: tool.schema.string().optional(),
-      body: tool.schema.string().optional(),
-      tags: tool.schema.string().optional(),
-      id: tool.schema.string().optional(),
-      text: tool.schema.string().optional(),
-      project: tool.schema.string().optional(),
-      limit: tool.schema.number().int().positive().optional(),
-      offset: tool.schema.number().int().nonnegative().optional(),
+      mode: tool.schema.enum(["write", "read", "search", "migrate"]).describe(TOOL_INSTRUCTIONS.journal.args.mode),
+      title: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.journal.args.title),
+      body: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.journal.args.body),
+      tags: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.journal.args.tags),
+      id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.journal.args.id),
+      text: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.journal.args.text),
+      project: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.journal.args.project),
+      limit: tool.schema.number().int().positive().optional().describe(TOOL_INSTRUCTIONS.journal.args.limit),
+      offset: tool.schema.number().int().nonnegative().optional().describe(TOOL_INSTRUCTIONS.journal.args.offset),
     },
     async execute(args, toolCtx) {
       const mode = args.mode as string;

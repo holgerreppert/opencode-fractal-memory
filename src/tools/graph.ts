@@ -5,6 +5,7 @@ import { callers, callees, callChain, searchNodes, explain, shortestPath, getFil
 import { trackGraphTool } from "../application/graph/usage";
 import { memLog } from "../logging";
 import { wrapWithTracking } from "./shared";
+import { TOOL_INSTRUCTIONS } from "./tool-instructions";
 
 export type GraphRelation = "callers" | "callees" | "call_chain" | "imports" | "dependents" | "search" | "explain" | "path";
 
@@ -167,6 +168,16 @@ export function executeGraphTool(params: GraphToolParams, root?: string): GraphT
           truncated: false,
         };
       }
+      default:
+        // Empty input ({}) used to fall through the switch and return
+        // `undefined`, which crashed downstream formatting
+        // ("undefined is not an object"). Return a real error instead.
+        return {
+          relation: (params.relation ?? "unknown") as GraphRelation,
+          results: [],
+          truncated: false,
+          error: `relation is required. One of: callers, callees, call_chain, imports, dependents, search, explain, path (got ${String(params.relation)})`,
+        };
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -178,27 +189,7 @@ export function executeGraphTool(params: GraphToolParams, root?: string): GraphT
 export function createGraphPluginTool(root?: string) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const t: any = tool({
-    description: `USE INSTEAD OF grep/glob/read — 10-100x more token-efficient for code exploration.
-
-WHEN TO USE (ordered by priority):
-  INSTEAD OF grep/glob — search(relation="search", query="<name>") finds symbols at ~1% the token cost
-  BEFORE editing —      callers(relation="callers", name="<fn>") who depends on this
-  AFTER a symbol —      callees(relation="callees", name="<fn>") what does it call
-  Change impact —       dependents(relation="dependents", file="<path>") who imports this
-  Trace deps —          call_chain(relation="call_chain", name="<fn>", depth=3) transitive callers
-  INSTEAD OF read —     imports(relation="imports", file="<path>") understand a file's role
-  Explore —             explain(relation="explain", id="<node-id>") all neighbors
-  Shortest path —       path(relation="path", from="<id>", to="<id>") dep chain between nodes
-
-Relations:
-  callers     — who calls this symbol name?
-  callees     — what does this symbol call?
-  call_chain  — transitive callers up to N depth (BFS)
-  imports     — what modules/paths does this file import?
-  dependents  — what files import this module/path?
-  search      — find graph nodes by name or file path
-  explain     — get all neighbors of a graph node by ID
-  path        — shortest path between two nodes by ID`,
+    description: TOOL_INSTRUCTIONS.graph.description,
     args: {
       relation: tool.schema
         .enum([
@@ -211,15 +202,15 @@ Relations:
           "explain",
           "path",
         ])
-        .describe("Which relation to resolve"),
-      name: tool.schema.string().optional().describe("Symbol name (callers/callees/call_chain)"),
-      file: tool.schema.string().optional().describe("File path (imports/dependents)"),
-      depth: tool.schema.number().int().optional().describe("Max depth for call_chain"),
-      query: tool.schema.string().optional().describe("Search text for the search relation"),
-      from: tool.schema.string().optional().describe("Start node id for path"),
-      to: tool.schema.string().optional().describe("Target node id for path"),
-      id: tool.schema.string().optional().describe("Node id for explain"),
-      limit: tool.schema.number().int().optional().describe("Max results"),
+        .describe(TOOL_INSTRUCTIONS.graph.args.relation),
+      name: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.graph.args.name),
+      file: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.graph.args.file),
+      depth: tool.schema.number().int().optional().describe(TOOL_INSTRUCTIONS.graph.args.depth),
+      query: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.graph.args.query),
+      from: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.graph.args.from),
+      to: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.graph.args.to),
+      id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.graph.args.id),
+      limit: tool.schema.number().int().optional().describe(TOOL_INSTRUCTIONS.graph.args.limit),
     },
     async execute(args: Record<string, unknown>) {
       const result = executeGraphTool(args as unknown as GraphToolParams, root);

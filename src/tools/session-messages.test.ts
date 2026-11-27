@@ -21,7 +21,7 @@ describe("message-size helpers", () => {
     const msg = makeMsg("m1", "assistant", [
       { type: "text", text: "hello ".repeat(100) },
       { type: "reasoning", text: "think ".repeat(50) },
-      { type: "tool", tool: "bash", state: { status: "completed", output: "out ".repeat(200), input: { command: "ls" } } },
+      { type: "tool", tool: "shell", state: { status: "completed", output: "out ".repeat(200), input: { command: "ls" } } },
       { type: "file", source: { text: { value: "file content ".repeat(30) } } },
     ]);
     const tokens = estimateMessageTokens(msg);
@@ -48,7 +48,7 @@ describe("createSessionMessagesTool", () => {
   test("lists messages sorted by size desc", async () => {
     const client = makeClient([
       makeMsg("small", "user", [{ type: "text", text: "hi" }]),
-      makeMsg("big", "assistant", [{ type: "tool", tool: "bash", state: { status: "completed", output: "x ".repeat(3000) } }]),
+      makeMsg("big", "assistant", [{ type: "tool", tool: "shell", state: { status: "completed", output: "x ".repeat(3000) } }]),
       makeMsg("med", "assistant", [{ type: "text", text: "word ".repeat(500) }]),
     ]);
     const tool = createSessionMessagesTool(client);
@@ -63,7 +63,7 @@ describe("createSessionMessagesTool", () => {
 
   test("pattern filters by content across tool outputs", async () => {
     const client = makeClient([
-      makeMsg("m1", "assistant", [{ type: "tool", tool: "bash", state: { status: "completed", output: "unique-secret-value here" } }]),
+      makeMsg("m1", "assistant", [{ type: "tool", tool: "shell", state: { status: "completed", output: "unique-secret-value here" } }]),
       makeMsg("m2", "user", [{ type: "text", text: "nothing matching" }]),
     ]);
     const tool = createSessionMessagesTool(client);

@@ -3,6 +3,7 @@ import type { MemoryStore } from "../../storage/sqlite";
 import { MemoryGet, MemorySet, MemoryDelete, MemoryList, MemoryFetch, MemoryReplace } from "../core";
 import { MemorySearch, MemoryDrilldown, MemoryDrilldownQuery } from "../search";
 import type { ToolDefinition } from "../define-tool";
+import { TOOL_INSTRUCTIONS } from "../tool-instructions";
 
 const SUGGESTIONS: Record<string, string> = {
   search: "\n\n---\nNEXT: `memory(mode=get, id=<node>)` for full context, or `memory(mode=drilldown, id=<node>)` for source chain.",
@@ -30,79 +31,48 @@ export function createMemoryTool(store: MemoryStore, defaultRerankMode?: "keywor
   };
 
   const t = tool({
-    description: `PERSISTENT MEMORY — search existing knowledge first (100× cheaper than reading codebase cold). Unified tool with 9 modes + 4 verb aliases (memory_search, memory_fetch, memory_get, memory_set).
-
-WHEN vs WHAT — decision per your task:
-  Have a question or need context BEFORE reading/editing? → search (ALWAYS FIRST). Use concise keywords, NOT the raw user message. Example: query="auth JWT verification" not "what did we do about JWT?".
-  Have a UUID from search/list? → get (id="6fb185e2-..."). Have an exact label like "fact:opencode-fractal-memory-hub" or "rule:mandatory:memory"? → fetch (label="..."). get accepts id OR label; fetch/drilldown use label; replace needs newText+oldText after get.
-  Want to save what you just learned? → set (label + content + type) AFTER significant tool result — WHY it helps (prevents re-discovery). Verify with learn(mode=verify) after.
-  Want to see what's stored? → list (survey by scope/level/importance).
-  Need full graph with sources? → drilldown (after search) or drilldown_query (keyword top-down).
-
-MODES — what + how + when + example:
-  search — Find memories by keyword. Use BEFORE any edit/bash/write. Params: query (required, concise), limit (default 5), tagsFilter (intersection), rerank, rerank_mode "keyword"|"cross-encoder", intent. Ex: memory(mode="search", query="auth flow", limit=5) or memory_search(query="auth flow"). Also via alias: memory_search(query="auth flow"). Workflow: search → if >50% match then drilldown/get → set/verify.
-  get — Get one node by UUID id (preferred) OR exact label. Scope defaults to project. Ex: memory(mode="get", id="6fb185e2-...") or memory_get(id="..."). Alias: memory_get.
-  fetch — Quick lookup by exact label (sticky, dot:, rule:, fact:). Scope defaults to project. Ex: memory(mode="fetch", label="fact:svelte-stack") or memory_fetch(label="fact:svelte-stack").
-  drilldown — Full context with fractal source chain for a node found via search. Param: label (exact) or id. Use AFTER search when relevance >50%. Ex: memory(mode="drilldown", label="fact:opencode-fractal-memory-hub").
-  drilldown_query — Top-down drilldown by keyword (no id needed). Ex: memory(mode="drilldown_query", query="ranking").
-  set — Store new node. Required: label, content, type (semantic: fact/lesson/concept/decision/knowledge/how_to...; episodic: event/note/session...). **Mandatory: summary (1-2 lines) + keywords (5-10 comma tokens, BM25 ×2 for hub network) — auto-generated if omitted.** Optional: level, importance, sticky, usefulness_score, tags via metadata. Ex: memory(mode="set", label="fact:auth-decision", content="We chose JWT via ...", type="fact", summary="JWT via jose, RS256", keywords="auth,jwt,jose,RS256") or memory_set(label="...", content="...", type="fact", summary="...", keywords="...").
-  replace — Fix outdated node. Must re-read with get/fetch first to get current text. Params: id OR label + oldText + newText. Ex: memory(mode="replace", label="fact:x", oldText="old", newText="new").
-  delete — Remove node by id or label. Verify via memory(mode="delete", label="..."); check existence before delete.
-  list — Survey nodes: scope global|project|all, level, type_filter, limit. Ex: memory(mode="list", scope="project", limit=10).
-
-ALIASES — distinct tools for discoverability (same handlers, clearer intent):
-  memory_search(query, limit, tagsFilter) — alias for mode="search"
-  memory_fetch(label) — alias for mode="fetch"
-  memory_get(id|label) — alias for mode="get"
-  memory_set(label, content, type, ...) — alias for mode="set"
-
-WORKFLOW (always):
-  search → drilldown/get → set/verify/replace
-  NEVER drilldown with vague query — search first with concise keywords.
-  BEFORE memory(mode="replace") re-read with get/fetch to ensure current content.
-  AFTER set, run learn(mode=verify, label="...") to certify (diminishing returns 0.2/(1+verificationCount)).
-
-TIPS:
-  - memory(mode="search") BEFORE any edit/bash/write saves retracing past work (100×).
-  - For context pressure >60%: context(mode="check") → compress; for facts/conventions keep semantic type (365d) not episodic (7d).
-  - See also: graph(relation="search", query="Symbol") for code, context tool for compression, learn tool for verification.`,
+    description: TOOL_INSTRUCTIONS.memory.description,
     args: {
-      mode: tool.schema.enum(["search", "get", "set", "delete", "list", "drilldown", "drilldown_query", "fetch", "replace"]).describe("Which memory operation to perform"),
+      mode: tool.schema.enum(["search", "get", "set", "delete", "list", "drilldown", "drilldown_query", "fetch", "replace"]).describe(TOOL_INSTRUCTIONS.memory.args.mode),
 
-      scope: tool.schema.enum(["global", "project", "all"]).optional(),
-      id: tool.schema.string().optional(),
-      label: tool.schema.string().optional(),
-      query: tool.schema.string().optional(),
-      content: tool.schema.string().optional(),
-      summary: tool.schema.string().optional().describe("Short 1-2 line summary (150-220 chars) — BM25-indexed; auto-generated if omitted"),
-      keywords: tool.schema.string().optional().describe("Comma-separated keywords 5-10 tokens — BM25 ×2 weight for hub network lexical search; auto-generated if omitted"),
-      level: tool.schema.number().int().nonnegative().optional(),
-      parent_ids: tool.schema.string().optional(),
-      importance: tool.schema.number().optional(),
-      type: tool.schema.string().optional(),
-      ttl_days: tool.schema.number().int().min(0).optional(),
-      no_embedding: tool.schema.boolean().optional(),
-      sticky: tool.schema.boolean().optional(),
-      usefulness_score: tool.schema.number().min(0).max(5).optional(),
-      metadata: tool.schema.string().optional(),
+      scope: tool.schema.enum(["global", "project", "all"]).optional().describe(TOOL_INSTRUCTIONS.memory.args.scope),
+      id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.id),
+      label: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.label),
+      query: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.query),
+      content: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.content),
+      summary: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.summary),
+      keywords: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.keywords),
+      level: tool.schema.number().int().nonnegative().optional().describe(TOOL_INSTRUCTIONS.memory.args.level),
+      parent_ids: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.parent_ids),
+      importance: tool.schema.number().optional().describe(TOOL_INSTRUCTIONS.memory.args.importance),
+      type: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.type),
+      ttl_days: tool.schema.number().int().min(0).optional().describe(TOOL_INSTRUCTIONS.memory.args.ttl_days),
+      no_embedding: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.memory.args.no_embedding),
+      sticky: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.memory.args.sticky),
+      usefulness_score: tool.schema.number().min(0).max(5).optional().describe(TOOL_INSTRUCTIONS.memory.args.usefulness_score),
+      metadata: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.metadata),
 
-      limit: tool.schema.number().int().positive().optional(),
-      min_level: tool.schema.number().int().nonnegative().optional(),
-      max_level: tool.schema.number().int().nonnegative().optional(),
-      min_usefulness: tool.schema.number().min(0).max(5).optional(),
-      temporal_hops: tool.schema.number().int().min(0).max(5).optional(),
-      rerank: tool.schema.boolean().optional(),
-      rerank_mode: tool.schema.enum(["keyword", "cross-encoder"]).optional().describe("Rerank strategy: keyword (default) or cross-encoder (local ONNX model, better relevance)"),
-      expand_links: tool.schema.boolean().optional(),
-      expand_temporal: tool.schema.boolean().optional(),
-      category_filter: tool.schema.enum(["episodic", "semantic"]).optional(),
-      type_filter: tool.schema.enum(["storedcontext"]).optional(),
-      project_name: tool.schema.string().optional(),
+      limit: tool.schema.number().int().positive().optional().describe(TOOL_INSTRUCTIONS.memory.args.limit),
+      min_level: tool.schema.number().int().nonnegative().optional().describe(TOOL_INSTRUCTIONS.memory.args.min_level),
+      max_level: tool.schema.number().int().nonnegative().optional().describe(TOOL_INSTRUCTIONS.memory.args.max_level),
+      min_usefulness: tool.schema.number().min(0).max(5).optional().describe(TOOL_INSTRUCTIONS.memory.args.min_usefulness),
+      temporal_hops: tool.schema.number().int().min(0).max(5).optional().describe(TOOL_INSTRUCTIONS.memory.args.temporal_hops),
+      rerank: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.memory.args.rerank),
+      rerank_mode: tool.schema.enum(["keyword", "cross-encoder"]).optional().describe(TOOL_INSTRUCTIONS.memory.args.rerank_mode),
+      tagsFilter: tool.schema.array(tool.schema.string()).optional().describe(TOOL_INSTRUCTIONS.memory.args.tagsFilter),
+      subtask: tool.schema.enum(["analysis", "localization", "editing", "validation"]).optional().describe(TOOL_INSTRUCTIONS.memory.args.subtask),
+      task_intent: tool.schema.enum(["debug", "implement", "understand", "plan", "verify", "research", "decide", "reflect"]).optional().describe(TOOL_INSTRUCTIONS.memory.args.task_intent),
+      domain_filter: tool.schema.enum(["architecture", "operations", "knowledge", "rules", "history", "patterns", "preferences"]).optional().describe(TOOL_INSTRUCTIONS.memory.args.domain_filter),
+      expand_links: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.memory.args.expand_links),
+      expand_temporal: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.memory.args.expand_temporal),
+      category_filter: tool.schema.enum(["episodic", "semantic"]).optional().describe(TOOL_INSTRUCTIONS.memory.args.category_filter),
+      type_filter: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.type_filter),
+      project_name: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.project_name),
 
-      max_depth: tool.schema.number().int().nonnegative().optional(),
-      max_results: tool.schema.number().int().positive().optional(),
-      oldText: tool.schema.string().optional(),
-      newText: tool.schema.string().optional(),
+      max_depth: tool.schema.number().int().nonnegative().optional().describe(TOOL_INSTRUCTIONS.memory.args.max_depth),
+      max_results: tool.schema.number().int().positive().optional().describe(TOOL_INSTRUCTIONS.memory.args.max_results),
+      oldText: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.oldText),
+      newText: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.newText),
     },
     async execute(args, ctx) {
       const mode = args.mode as string;

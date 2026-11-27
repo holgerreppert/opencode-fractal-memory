@@ -11,8 +11,8 @@ export function MemoryDrilldown(store: MemoryStore) {
     description: "Retrieve a memory node with path to source nodes (fractal retrieval).",
     args: {
       id: tool.schema.string().optional().describe("Node ID to drill down from"),
-      label: tool.schema.string().optional().describe("Node label to drill down from"),
-      scope: tool.schema.enum(["global", "project"]).optional().describe("Scope of the node"),
+      label: tool.schema.string().optional().describe("Exact label as stored (e.g. fact:opencode-fractal-memory-hub) — do NOT prepend project:/global:"),
+      scope: tool.schema.enum(["global", "project"]).optional().describe("Scope of the node (default project) — separate from the label"),
       max_depth: tool.schema.number().int().nonnegative().optional().describe("Maximum depth to traverse (default 10)"),
     },
     async execute(args) {
@@ -73,6 +73,8 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
       category_filter: tool.schema.enum(["episodic", "semantic"]).optional().describe("Filter to specific memory category (episodic=fast decay, semantic=long-term)"),
       domain_filter: tool.schema.enum(["architecture", "operations", "knowledge", "rules", "history", "patterns", "preferences"]).optional().describe("Filter to specific memory domain"),
       type: tool.schema.enum(["storedcontext", "workflow"]).optional().describe("Filter by memory node type (e.g. storedcontext, workflow)"),
+      type_filter: tool.schema.string().optional().describe("Filter by node type — any type string (takes precedence over type)"),
+      tagsFilter: tool.schema.array(tool.schema.string()).optional().describe("Intersection filter — only nodes containing ALL tags"),
       project_name: tool.schema.string().optional().describe("Project to search (defaults to the current project)"),
     },
     async execute(args) {
@@ -89,6 +91,7 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
         domainFilter?: MemoryDomain;
         typeFilter?: MemoryNodeType;
         temporalHops?: number;
+        tagsFilter?: string[];
       } = {
         rerank: args.rerank ?? true,
       };
@@ -107,7 +110,9 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
       options.projectName = options.projectName ?? store.projectName;
       if (args.category_filter !== undefined) options.categoryFilter = args.category_filter;
       if (args.domain_filter !== undefined) options.domainFilter = args.domain_filter;
-      if (args.type !== undefined) options.typeFilter = args.type as MemoryNodeType;
+      if (args.type_filter !== undefined) options.typeFilter = args.type_filter as MemoryNodeType;
+      else if (args.type !== undefined) options.typeFilter = args.type as MemoryNodeType;
+      if (args.tagsFilter !== undefined) options.tagsFilter = args.tagsFilter;
       if (args.temporal_hops !== undefined && args.temporal_hops > 0) options.temporalHops = args.temporal_hops;
 
       let results = await searchNodes(store, generateEmbedding, args.query, {

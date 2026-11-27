@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CodeGraph } from "./graph";
-import { callers, callees, callChain } from "./query";
+import { callers, callees, callChain, searchNodes } from "./query";
 
 function makeTestGraph(): CodeGraph {
   const g = new CodeGraph();
@@ -94,5 +94,27 @@ describe("callChain", () => {
     const g = makeTestGraph();
     const result = callChain(g, "nonexistent", 5);
     expect(result.chain).toHaveLength(0);
+  });
+});
+
+describe("searchNodes", () => {
+  test("substring match finds a symbol by name", () => {
+    const g = makeTestGraph();
+    const result = searchNodes(g, "form");
+    expect(result.map(r => r.label)).toContain("format");
+  });
+
+  test("multi-word query falls back to token matching instead of []", () => {
+    const g = makeTestGraph();
+    // A sentence never substring-matches one symbol — the forgiving fallback
+    // must still rank token overlaps (root cause of graph zero-hit abandonment).
+    const result = searchNodes(g, "parse the input format");
+    expect(result.length).toBeGreaterThan(0);
+    expect(result[0]!.label).toBe("parse"); // most tokens hit
+  });
+
+  test("unrelated sentence still returns empty", () => {
+    const g = makeTestGraph();
+    expect(searchNodes(g, "purple unicorn dancing")).toHaveLength(0);
   });
 });

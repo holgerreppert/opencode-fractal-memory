@@ -1,5 +1,6 @@
 import type { MemoryStore } from "../../storage/sqlite";
 import type { MemConfig } from "../../infrastructure/config/config";
+import { isCommandTool } from "./command-tool";
 import { recordInjection } from "../../application/injection-visibility";
 import { memLog } from "../../logging";
 import { writeCompressLog } from "../../logging";
@@ -23,7 +24,7 @@ export function createCompressionHandler(store: MemoryStore, config: MemConfig):
         memLog("info", "compress", "hook-skip reason=compression-disabled", { tool: input.tool ?? "?" });
         return;
       }
-      if (input.tool !== "bash") return;
+      if (!isCommandTool(input.tool)) return;
 
       const success = !(out.metadata?.error);
       const cmd = input.args?.command ?? "";
