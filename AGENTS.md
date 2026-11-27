@@ -11,14 +11,14 @@ Plugin providing infinite context memory for OpenCode via SQLite, embeddings, an
 - **V2-only entry (opencode 2.x)**: `src/plugin/index.ts` exports `default { id, setup }` — V1 dual-shape support removed 2026-10-22, V1 is never supported again. `setup(ctx)` registers hooks on domains (`ctx.tool.hook`, `ctx.session.hook`, `ctx.tool.transform`, `ctx.event.subscribe`); shared core built once in `createCore(directory, client)`. `@opencode-ai/plugin` dependency dropped — `src/tools/define-tool.ts` reimplements `tool()`/`tool.schema()` on root zod 4. Hook payload mapping in `src/plugin/registration.ts` (`raw.data ?? raw.properties` → flat `{type,properties}`), message normalization in `src/plugin/messages.ts`, internal hook contract in `src/plugin/hooks/types.ts` (`PluginHooks`). `src/plugin/session-api.ts` has `isUsableSessionID()` (requires `ses_` prefix — defensive hardening, never the startup popup's cause).
 - **Management app**: single server on `http://localhost:8788` (port = `management.sveltePort ?? management.port ?? 8788`), spawned as subprocess serving the Svelte UI (`frontend/build/`) + API. API at `src/management/routes.ts`. The legacy Alpine UI at `:8787` (`management/public/`) was removed 2026-10-01.
 - **Config**: `~/.config/opencode/opencode-mem.json`, Zod schema at `src/infrastructure/config/config.ts`
-- **Logging**: per-feature logs at `~/.config/opencode/logs/` — `memory-plugin.log`, `compress.log`, `sessionlog.log`, `graph-usage.log` (`src/logging.ts`)
+- **Logging**: per-feature logs at `~/.config/opencode/logs/` — `memory-plugin.log`, `compress.log`, `sessionlog.log`, `graph.log`, `graph-usage.log` (`src/logging.ts`)
 
 ## Features
 
-- **Command Output Compression** (`tool.execute.after` for `bash`): content-type router (`output-types/` coverage-log/compiler-diagnostics/test-output) before tiered pipeline (verbatim pass-through below thresholds, net-win gate, benign/error-aware), per-tool budgets (`perTool` via longest-prefix: test→2500 error-first, ls→800 names, grep→1200, git diff→2000), error-first for any failing bash (before signal gate), Squeez task-conditioned verbatim extraction (`squeez.ts` KRLabsOrg/squeez-2b 0.86 recall vs BM25 0.22, POST /extract → relevant_lines[], fails-open, empty→[squeez-negative], `deferToIdle`). Payload-preserving strategies (grep/ls/git-status/table), structural shape detection, fuzzy dedup, delta compression, output offloading. Always reversible — original stashed with `[Original stashed — cat <path>]` marker. Impl: `src/application/command-compression/pipeline.ts` (orchestration), `strategy.ts` (registry), `squeez.ts`, `config.ts` (`perTool`/`squeezExtraction`), `src/infrastructure/config/config.ts` (schema+deep-merge), `src/plugin/hooks/compression.ts`; `strategies/`, `output-types/`.
+- **Command Output Compression** (`tool.execute.after` for the command tool `shell` — gate via `isCommandTool` in `src/plugin/hooks/command-tool.ts`, never `=== "bash"`): content-type router (`output-types/` coverage-log/compiler-diagnostics/test-output) before tiered pipeline (verbatim pass-through below thresholds, net-win gate, benign/error-aware), per-tool budgets (`perTool` via longest-prefix: test→2500 error-first, ls→800 names, grep→1200, git diff→2000), error-first for any failing bash (before signal gate), Squeez task-conditioned verbatim extraction (`squeez.ts` KRLabsOrg/squeez-2b 0.86 recall vs BM25 0.22, POST /extract → relevant_lines[], fails-open, empty→[squeez-negative], `deferToIdle`). Payload-preserving strategies (grep/ls/git-status/table), structural shape detection, fuzzy dedup, delta compression, output offloading. Always reversible — original stashed with `[Original stashed — cat <path>]` marker. Impl: `src/application/command-compression/pipeline.ts` (orchestration), `strategy.ts` (registry), `squeez.ts`, `config.ts` (`perTool`/`squeezExtraction`), `src/infrastructure/config/config.ts` (schema+deep-merge), `src/plugin/hooks/compression.ts`; `strategies/`, `output-types/`.
 - **Output Token Control** (`experimental.chat.system.transform`): injects concise-output rule based on context pressure. Modes: adaptive/always-on/off; strategies: concise/sentence_limit/char_limit/bullet_only/custom. Impl at `src/application/output-token-control.ts`.
 - **Re-Read Elimination** (`tool.execute.after` for `read`): serves cached file content when mtime unchanged — output delivery MUST live in `tool.after` (writable `{output}`); `tool.before` only exposes `{args}` and silently drops `output.output` writes. Impl at `src/application/re-read-elimination.ts`.
-- **Auto Graph Hints** (`tool.execute.after` for `grep`/`glob`/`search`): appends up to 3 symbol suggestions as a `[code-graph-search-hint]` block. Impl at `src/plugin/hooks/graph-search-hint.ts`.
+- **Auto Graph Hints** (`tool.execute.after` for `grep`/`glob`/`search` and command-tool queries via `shell` → `extractBashQuery`): appends up to 3 symbol suggestions as an `# Also in code graph:` block with concrete `graph(...)`/`skeletonize(path)` call shapes. Impl at `src/plugin/hooks/graph-search-hint.ts`.
 - **Auto-Skeletonize on Large Reads** (`tool.execute.after` for `read`): generates skeleton via `extractSkeleton` for files ≥ `autoSkeletonizeMinLines` (default 300). Impl at `src/plugin/hooks/graph-context.ts`.
 - **Auto-Retrieve** (`experimental.chat.messages.transform`): reranking pipeline (LLM judge via `client.session.prompt({noReply:true})`, Ollama fallback, ONNX cross-encoder). Pressure-aware injection: aggressive phase filters importance ≥ 0.6, critical ≥ 0.8. Impl at `src/application/auto-retrieve/`.
 - **Injection Visibility**: every injection surface emits `[memory-plugin:<feature>]` inline markers + a per-turn digest summary message, and persists to `injection_metrics` (so previously-silent injections — re-read, compression, graph-context — appear in the management live feed). Config: `injectionVisibility {enabled, markers, digest}` (all default true). Impl: `src/application/injection-visibility.ts`, `src/plugin/hooks/injection-digest.ts`.
@@ -53,22 +53,20 @@ Plugin providing infinite context memory for OpenCode via SQLite, embeddings, an
 
 Before editing a function, use `graph` with `relation=callers name=<function>` to know what depends on it. After finding a symbol, use `relation=callees` or `relation=call_chain depth=3` to trace dependencies. Use `relation=dependents file=<path>` for change impact analysis. All results are JSON with a `truncated` field indicating if results were capped.
 
-## Development Install (critical — cache or it won't work)
+## Development Install (critical — register the repo path or it won't load)
 
-**The ONLY location OpenCode ever loads is the plugin cache `@latest` path**: `~/.cache/opencode/packages/opencode-fractal-memory@latest/node_modules/opencode-fractal-memory/`. This is beacon-proven (see `PLUGIN_LOADED_FROM` in `~/.config/opencode/logs/memory-plugin.log`) — NOT `~/.config/opencode/node_modules` (legacy, never read by OpenCode). Always use the dev-install script — it builds, cleans, and syncs the cache (the config copy is kept only for npm-pack compatibility):
+**The live server plugin is the repo itself**: OpenCode 2.x `plugins` accepts an absolute directory and resolves it through the package's `exports` map, and `scripts/dev-install.ts` (`ensureGlobalRegistration()`) registers `REPO_ROOT` — deliberately *stripping* stale entries (bare npm spec, package-cache paths, `~/.config/opencode/node_modules` copies, absolute `dist/*.js` paths — they all end in "Plugin failed" popups). Beacon: `PLUGIN_LOADED_FROM` in `~/.config/opencode/logs/memory-plugin.log` shows `resolvedDir` = the repo path. The cache copy under `~/.cache/opencode/packages/opencode-fractal-memory@latest/` is still synced by the script (npm-pack compatibility + TUI spec resolution) but the **server hook/tool code runs from the repo's `dist/`**:
 
 ```bash
-bun run dev-install                # build + clean + sync to plugin cache
+bun run dev-install                # build + clean + sync cache + register repo path
 bun run dev-install --skip-build   # skip tsc, just sync
 ```
 
 Then **restart OpenCode** — the running process holds the module cache in memory; disk edits have no effect until restart.
 
-What the script does (scripts/dev-install.ts): wipes `~/.cache/opencode/packages/opencode-fractal-memory@latest/node_modules/opencode-fractal-memory/` (plus the legacy `~/.config/opencode/node_modules/` copy), copies all top-level files + nested `node_modules/` deps into the cache, symlinks the package into `~/.config/opencode/node_modules/` and `<project>/.opencode/node_modules/` so the TUI `tui.json` npm spec `opencode-fractal-memory` resolves (see TUI bullet above), ensures `tui.json` registration (npm spec, merge-preserving), prints the installed version + a RESTART REQUIRED warning, and fails with a non-zero exit if `dist` is missing from the cache. `scripts/postinstall.cjs` does the same for regular `npm install` consumers.
+What the script does (scripts/dev-install.ts): builds (`bun run build`, unless `--skip-build`), wipes + re-syncs the cache target and the legacy `~/.config/opencode/node_modules` copy, symlinks the package into `~/.config/opencode/node_modules/` and `<project>/.opencode/node_modules/` so the TUI `tui.json` npm spec `opencode-fractal-memory` resolves (see TUI bullet above), runs `ensureGlobalRegistration()` (writes `REPO_ROOT` into `opencode.json` + `cli.json`, merge-preserving, stripping stale fractal-memory entries), prints the installed version + a RESTART REQUIRED warning, and fails with a non-zero exit if `dist` is missing from the cache. `scripts/postinstall.cjs` does the same for regular `npm install` consumers.
 
 VS Code: use the "Dev Install Plugin (build+clean+sync)" launch config in `.vscode/launch.json`.
-
-Why only the cache: `npm install`/`npm pack` alone only touches `~/.config/opencode/node_modules` — which OpenCode never loads for the **server** plugin. Only a manual `cp -r` into the cache or `bun run dev-install` reaches the copy OpenCode actually reads. For the **TUI** plugin the npm spec must also resolve via `node_modules` (hence the symlinks). The script removes the manual `cp -r` ritual entirely.
 
 **First-time install (if `@yomguithereal/helpers` or `graphology-indices` errors still occur after `bun run dev-install`):**
 ```bash
@@ -79,7 +77,7 @@ npm install --no-save graphology graphology-communities-louvain graphology-short
 
 Then restart OpenCode.
 
-**Verify the live install** (after restart): `grep "PLUGIN_LOADED_FROM" ~/.config/opencode/logs/memory-plugin.log` — the `resolvedDir` must point at the cache `@latest` path. If it points elsewhere (e.g. `~/.config/opencode/node_modules`), the plugin is being loaded from the wrong location.
+**Verify the live install** (after restart): `grep "PLUGIN_LOADED_FROM" ~/.config/opencode/logs/memory-plugin.log` — the `resolvedDir` must point at the repo path registered in `~/.config/opencode/opencode.json`. If it points at the cache or `~/.config/opencode/node_modules`, a stale registration survived — re-run `bun run dev-install` and restart.
 
 ## Svelte 5 + Skeleton v5 Insights (frontend/ — the management UI at :8788)
 
@@ -108,13 +106,13 @@ Stack proven in this repo: `svelte 5.56.1`, `@sveltejs/kit 2.63`, `@sveltejs/ada
 ```bash
 bun run lint              # oxlint — must stay at 0 errors, 0 warnings
 bun run lint:fix          # auto-fix (--fix-dangerously)
-bun test                  # essential suite — fast by default (~6s, 50 files). The two slow benchmark evals (search.loco.test.ts ~5min, search.swecontext.test.ts ~4min) are excluded via pathIgnorePatterns in bunfig.toml
-bun run test:full         # full suite — everything including slow benchmark evals (52 files, ~9min). Uses --path-ignore-patterns 'zz-none' to clear the toml exclusion (CLI replaces toml value entirely)
+bun test                  # essential suite — fast by default (~10s, 77 files). The two slow benchmark evals (search.loco.test.ts ~5min, search.swecontext.test.ts ~4min) are excluded via pathIgnorePatterns in bunfig.toml
+bun run test:full         # full suite — everything including slow benchmark evals (79 files, ~9min). Uses --path-ignore-patterns 'zz-none' to clear the toml exclusion (CLI replaces toml value entirely)
 bun run test:slow         # benchmark evals only — the two slow files (needs the 'zz-none' override too: positional filters can't re-include toml-pruned files)
 bun run test:coverage     # coverage run
 ```
 
-- **Only the cache `@latest` path is ever loaded by OpenCode** (`~/.cache/opencode/packages/opencode-fractal-memory@latest/node_modules/opencode-fractal-memory`) — beacon-proven via the `PLUGIN_LOADED_FROM` startup log (see `memory-plugin.log`). The `~/.config/opencode/node_modules` copy is legacy and never read by OpenCode. Verify installs with `grep -q "<pattern>" "$CACHE/dist/..."`; never hand-copy with `cp -r` — use `bun run dev-install`
+- **The server plugin loads from the REPO PATH registered in `opencode.json`** (written by `ensureGlobalRegistration` in `scripts/dev-install.ts`) — beacon-proven via the `PLUGIN_LOADED_FROM` startup log (see `memory-plugin.log`); stale entries (npm spec, cache paths, `~/.config/opencode/node_modules`) are stripped as they cause "Plugin failed" popups. The cache copy is kept for npm-pack compat + TUI spec resolution only. Never hand-edit registrations — use `bun run dev-install`
 - Run `bun run lint` before committing — must be 0 errors, 0 warnings
 - Migration version in `definitions.ts` must increment; never modify existing migrations; bump `CURRENT_VERSION` in `src/storage/migrations/index.ts` to match
 - After schema migrations that add columns: update ALL explicit SELECT column lists (querySearchText, querySearchBM25) AND mapNode in routes.ts AND NodeLike in helpers.ts AND computeStats aggregations

@@ -234,12 +234,11 @@ async function main(): Promise<void> {
   console.log(`  Plugin v${version} installed. Cache copy reports v${cacheVersion}.`);
   console.log(`  dist present in cache: ${distOk ? "yes" : "NO — install FAILED"}`);
   console.log("");
-  console.log("  RESTART REQUIRED — OpenCode loads the plugin from the cache dir");
+  console.log("  RESTART REQUIRED — OpenCode resolves the registered repo path");
   console.log("  at startup. The running process will NOT pick up these files.");
   console.log("");
-  console.log("  Verify: grep -c captureSessionWork \\");
-  console.log("    ~/.cache/opencode/packages/opencode-fractal-memory@latest/\\");
-  console.log("    node_modules/opencode-fractal-memory/dist/application/work-capture.js");
+  console.log("  Verify: grep PLUGIN_LOADED_FROM ~/.config/opencode/logs/memory-plugin.log");
+  console.log("  (resolvedDir must be the repo path registered by ensureGlobalRegistration)");
   console.log("================================================================");
   if (!distOk) {
     process.exitCode = 1;
