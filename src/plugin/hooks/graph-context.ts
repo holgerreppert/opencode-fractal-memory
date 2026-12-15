@@ -1,5 +1,6 @@
 import type { MemConfig } from "../../infrastructure/config/config";
 import { getActiveGraph } from "../../application/graph/build";
+import { ensureGraphFresh } from "../../application/graph/freshness";
 import { getFileContext } from "../../application/graph/query";
 import { extractSkeleton } from "../../application/skeletonize";
 import { injectionMarker, recordInjection } from "../../application/injection-visibility";
@@ -10,11 +11,12 @@ function hasGraph(graph: ReturnType<typeof getActiveGraph>): graph is NonNullabl
   return graph !== null && graph.nodeCount() >= 10;
 }
 
-export function createGraphContextHandler(config: MemConfig): PluginHooks {
+export function createGraphContextHandler(config: MemConfig, directory?: string): PluginHooks {
   const graphConfig = config.graph;
   if (!graphConfig?.enabled) return {};
 
   const autoSkeletonMinLines = graphConfig.autoSkeletonizeMinLines;
+  const maxFiles = graphConfig.maxFiles ?? 5000;
 
   return {
     "tool.execute.after": async (event: ToolAfterEvent) => {
@@ -31,6 +33,10 @@ export function createGraphContextHandler(config: MemConfig): PluginHooks {
       if (!raw) return;
 
       let preamble = "";
+
+      // Freshness gate: shell mutations may have drifted the graph since it
+      // was built — hash-diff catch-up before serving context (no-op when clean).
+      await ensureGraphFresh(directory, maxFiles);
 
       const graph = getActiveGraph();
       if (hasGraph(graph)) {

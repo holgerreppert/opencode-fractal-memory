@@ -1,5 +1,6 @@
 import type { MemConfig } from "../../infrastructure/config/config";
 import { ensureBackgroundGraph, getActiveGraph, buildGraph } from "../../application/graph/build";
+import { ensureGraphFresh } from "../../application/graph/freshness";
 import { getFileContext } from "../../application/graph/query";
 import { recordInjection } from "../../application/injection-visibility";
 import { writeGraphLog } from "../../logging";
@@ -23,6 +24,9 @@ export function createGraphEditCheckHandler(config: MemConfig, directory: string
 
       const filePath = input.args?.filePath;
       if (!filePath) return;
+
+      // Freshness gate: dependents must reflect the current tree.
+      await ensureGraphFresh(root, maxFiles);
 
       let graph = getActiveGraph();
       if (!hasGraph(graph)) {

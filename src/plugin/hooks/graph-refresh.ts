@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { MemConfig } from "../../infrastructure/config/config";
 import { ensureBackgroundGraph, getActiveGraph, refreshGraphFile } from "../../application/graph/build";
+import { markGraphDirty } from "../../application/graph/freshness";
 import { setGraphCacheEnabled } from "../../application/graph/persist";
 import { trackFileRefresh, writePluginGraphUsage } from "../../application/graph/usage";
 import type { PluginHooks, ToolAfterEvent } from "./types";
@@ -30,7 +31,12 @@ export function createGraphRefreshHandler(config: MemConfig, directory: string):
         try {
           const content = readFileSync(filePath, "utf-8");
           if (content.length < 100) return;
-          refreshGraphFile(filePath, content);
+          if (!refreshGraphFile(filePath, content)) {
+            // Eager single-file extract failed — mark dirty so the lazy hash-diff
+            // catch-up repairs it on the next graph read (never trust silent drift).
+            markGraphDirty(root, "edit-refresh-failed", maxFiles);
+            writeGraphLog("warn", "File refresh failed — marked dirty for catch-up", { file: filePath });
+          }
           trackFileRefresh("plugin-hook");
           writeGraphLog("info", "File refreshed", { file: filePath, chars: content.length });
           writePluginGraphUsage();
