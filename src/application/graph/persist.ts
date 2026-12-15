@@ -19,7 +19,7 @@ function cachePathFor(root: string): string {
 }
 
 interface GraphCacheFile {
-  version: 1;
+  version: 2;
   root: string;
   savedAt: number;
   graph: GraphJSON;
@@ -44,7 +44,7 @@ export function listCachedGraphs(): CachedGraphInfo[] {
       if (!f.endsWith(".json") || f.endsWith(".tmp")) continue;
       try {
         const payload = JSON.parse(readFileSync(join(GRAPH_CACHE_DIR, f), "utf-8")) as GraphCacheFile;
-        if (payload.version !== 1 || !payload.root) continue;
+        if (payload.version !== 2 || !payload.root) continue;
         const graph = CodeGraph.fromJSON(payload.graph);
         out.push({
           root: payload.root,
@@ -69,7 +69,7 @@ export function saveGraphCache(root: string, graph: CodeGraph): boolean {
     const target = cachePathFor(root);
     const tmp = `${target}.tmp`;
     const payload: GraphCacheFile = {
-      version: 1,
+      version: 2,
       root,
       savedAt: Date.now(),
       graph: graph.toJSON(),
@@ -90,7 +90,7 @@ export function loadGraphCache(root: string): CodeGraph | null {
     if (!existsSync(target)) return null;
     const raw = readFileSync(target, "utf-8");
     const payload = JSON.parse(raw) as GraphCacheFile;
-    if (payload.version !== 1 || payload.root !== root) return null;
+    if (payload.version !== 2 || payload.root !== root) return null;
     const graph = CodeGraph.fromJSON(payload.graph);
     if (graph.nodeCount() < 10) return null;
     memLog("info", "graph", "loadGraphCache hit", {

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CodeGraph } from "./graph";
 import { extractFile, flattenStructure } from "./extract";
 import { getFileContext } from "./query";
@@ -160,5 +163,80 @@ describe("extractFile placeholder symbols", () => {
       if (n.type === "symbol" && n.label === "helper") helpers.push(id);
     });
     expect(helpers).toHaveLength(1);
+  });
+});
+
+describe("extractFile import edges (file→file, resolved paths)", () => {
+  const wasmWithImports = (imports: { source: string }[]) => ({
+    availableLanguages: () => ["typescript"],
+    process: (source: string, _config: Record<string, unknown>) => ({
+      language: "typescript",
+      structure: [
+        {
+          kind: "function_declaration",
+          name: "main",
+          span: span(0),
+          children: [],
+          signature: "function main(",
+          bodySpan: undefined,
+        },
+      ],
+      symbols: [{ name: "main", kind: "function", span: span(0) }],
+      imports: source.includes("import")
+        ? imports.map(i => ({ ...i, items: [], isWildcard: false, alias: undefined }))
+        : [],
+      free: () => {},
+    }),
+  });
+
+  test("import edge is file→file with resolved absolute path, not symbol→file with relative id", () => {
+    const dir = mkdtempSync(join(tmpdir(), "graph-import-"));
+    try {
+      const utilPath = join(dir, "util.ts");
+      const appPath = join(dir, "app.ts");
+      writeFileSync(utilPath, "export const x = 1;\n");
+      writeFileSync(appPath, 'import { x } from "./util";\nexport const y = x;\n');
+
+      const g = new CodeGraph();
+      const wasmMod = wasmWithImports([{ source: 'import { x } from "./util"' }]);
+      extractFile(utilPath, "export const x = 1;\n", wasmMod as never, g);
+      extractFile(appPath, 'import { x } from "./util";\nexport const y = x;\n', wasmMod as never, g);
+
+      // No phantom relative file nodes
+      const nodeIds: string[] = [];
+      g.graph.forEachNode(id => nodeIds.push(id));
+      expect(nodeIds.some(id => id.startsWith("file::./"))).toBe(false);
+
+      // Out-edge from app.ts file node → util.ts file node with relation "imports"
+      const ctx = getFileContext(g, appPath);
+      expect(ctx).not.toBeNull();
+      expect(ctx!.imports).toContain(utilPath);
+
+      // In-edge on util.ts file node → app.ts file node (dependents)
+      const ctxUtil = getFileContext(g, utilPath);
+      expect(ctxUtil).not.toBeNull();
+      expect(ctxUtil!.dependents).toContain(appPath);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("unresolvable import (file not on disk) creates no edge and no phantom node", () => {
+    const dir = mkdtempSync(join(tmpdir(), "graph-import-"));
+    try {
+      const appPath = join(dir, "app.ts");
+      writeFileSync(appPath, 'import { x } from "./missing";\n');
+
+      const g = new CodeGraph();
+      const wasmMod = wasmWithImports([{ source: 'import { x } from "./missing"' }]);
+      extractFile(appPath, 'import { x } from "./missing";\n', wasmMod as never, g);
+
+      const nodeIds: string[] = [];
+      g.graph.forEachNode(id => nodeIds.push(id));
+      // No file::./missing or file::<dir>/missing phantom
+      expect(nodeIds.some(id => id.includes("missing"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

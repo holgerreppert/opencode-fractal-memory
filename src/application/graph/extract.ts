@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, extname, join } from "node:path";
 import type { CodeGraph } from "./graph";
 
 // Types for the wasm-bindgen generated classes
@@ -96,6 +97,34 @@ function extractModulePath(text: string): string | null {
   if (text.startsWith("import ")) {
     const parts = text.slice(7).trim().split(/\s+/);
     return parts[0] || null;
+  }
+  return null;
+}
+
+const RESOLVE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
+const INDEX_EXTS = [".ts", ".tsx", ".js"];
+
+/**
+ * Resolve a relative/absolute import specifier to an absolute file path that
+ * matches how `findCodeFiles` names graph file nodes (absolute + extension).
+ * Tries the literal path first (spec already has an extension), then common
+ * code extensions, then directory index files. Returns null when nothing
+ * exists on disk — callers must skip the edge rather than create a phantom
+ * `file::./relative` node (the old behaviour that broke dependents/imports).
+ */
+function resolveImportPath(fromFile: string, spec: string): string | null {
+  const base = spec.startsWith("/") ? spec : join(dirname(fromFile), spec);
+  const candidates: string[] = [base];
+  if (!extname(base)) {
+    for (const ext of RESOLVE_EXTS) candidates.push(base + ext);
+    for (const ext of INDEX_EXTS) candidates.push(join(base, `index${ext}`));
+  }
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+    } catch {
+      // unreadable candidate — try the next one
+    }
   }
   return null;
 }
@@ -234,11 +263,14 @@ export function extractFile(
   for (const imp of result.imports) {
     const source = extractModulePath(imp.source);
     if (!source || (!source.startsWith(".") && !source.startsWith("/"))) continue;
-    const importeeId = graph.addFile(source);
-    for (const d of defs) {
-      const fromId = graph.addSymbol(filePath, d.name, d.kind, d.line);
-      graph.addImport(fromId, importeeId);
-    }
+    const resolved = resolveImportPath(filePath, source);
+    if (!resolved) continue; // unresolvable (bare/missing) — no phantom node
+    const importeeId = graph.addFile(resolved);
+    // File→file edge: getFileContext reads out-edges of the file node for
+    // `imports` and in-edge sources of type "file" for `dependents`. The old
+    // symbol→file shape with an unresolved relative id matched neither, so
+    // both relations always returned [] (and graph-edit-check never fired).
+    graph.addImport(fileId, importeeId);
   }
 
   _extSuccess++;
