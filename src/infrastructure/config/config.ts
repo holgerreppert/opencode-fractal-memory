@@ -187,6 +187,11 @@ export interface MemConfig {
     protectedTools: string[];
     turnProtectionTurns: number;
   } | undefined;
+  loopGuard?: {
+    enabled: boolean;
+    threshold: number;
+    maxNudges: number;
+  } | undefined;
   errorPruning?: {
     enabled: boolean;
     turns: number;
@@ -593,6 +598,11 @@ const DEFAULT_CONFIG: MemConfig = {
     protectedTools: ["edit", "write", "task", "skill", "todowrite", "replace"],
     turnProtectionTurns: 3,
   },
+  loopGuard: {
+    enabled: true,
+    threshold: 3,
+    maxNudges: 1,
+  },
   errorPruning: {
     enabled: false,
     turns: 4,
@@ -664,6 +674,12 @@ const ToolDedupSchema = z.object({
   maxCacheEntries: z.number().positive().int().default(500),
   protectedTools: z.array(z.string()).default(["edit", "write", "task", "skill", "todowrite", "replace"]),
   turnProtectionTurns: z.number().int().min(0).default(3),
+});
+
+const LoopGuardSchema = z.object({
+  enabled: z.boolean().default(true),
+  threshold: z.number().positive().int().default(3),
+  maxNudges: z.number().positive().int().default(1),
 });
 
 const ErrorPruningSchema = z.object({
@@ -762,6 +778,7 @@ const MemConfigSchema = z.object({
   graph: GraphSchema.optional(),
   commandCompression: CommandCompressionSchema.optional(),
   toolDedup: ToolDedupSchema.optional(),
+  loopGuard: LoopGuardSchema.optional(),
   errorPruning: ErrorPruningSchema.optional(),
   autoInjection: AutoInjectionSchema.optional(),
   injectionVisibility: InjectionVisibilitySchema.optional(),
