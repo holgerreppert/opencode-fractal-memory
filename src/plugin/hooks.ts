@@ -22,6 +22,7 @@ import { createGraphSearchHintHandler } from "./hooks/graph-search-hint";
 import { createToolDedupHandler } from "./hooks/tool-dedup";
 import { createErrorPruneHandler } from "./hooks/error-prune";
 import { createToolBeforeGuardHandler } from "./hooks/tool-before-guard";
+import { createLoopGuardHandler } from "./hooks/loop-guard";
 import { createContextCompressTransformHandler } from "./hooks/context-compress-transform";
 import type { CompactionEvent, PromptEvent, MessagesEvent, OptionsEvent, PluginEvent, PluginHooks, SystemEvent, ToolAfterEvent, ToolBeforeEvent } from "./hooks/types";
 import { runToolResultPipeline, wrapHookHandlerAsTransformer, type ToolResultTransformer } from "./tool-result-pipeline";
@@ -47,6 +48,7 @@ export function createHookHandlers(
   directory: string,
 ) {
   const toolBeforeGuard = createToolBeforeGuardHandler();
+  const loopGuardHandler = createLoopGuardHandler(memConfig);
 
   const dedupHandler = createToolDedupHandler(memConfig);
   const errorPruneHandler = createErrorPruneHandler(memConfig);
@@ -73,6 +75,7 @@ export function createHookHandlers(
     dedupHandler,
     errorPruneHandler,
     toolBeforeGuard,
+    loopGuardHandler,
     recordingHandler,
     workingCacheHandler,
     compressionHandler,
@@ -108,6 +111,7 @@ export function createHookHandlers(
     wrapHookHandlerAsTransformer("graph-search-hint", 71, graphSearchHintHandler),
     wrapHookHandlerAsTransformer("graph-edit-check", 72, graphEditCheckHandler),
     wrapHookHandlerAsTransformer("graph-refresh", 73, graphRefreshHandler),
+    wrapHookHandlerAsTransformer("loop-guard", 74, loopGuardHandler),
     wrapHookHandlerAsTransformer("injection-digest", 80, injectionDigestHandler),
   ];
 
