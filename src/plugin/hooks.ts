@@ -23,6 +23,8 @@ import { createToolDedupHandler } from "./hooks/tool-dedup";
 import { createErrorPruneHandler } from "./hooks/error-prune";
 import { createToolBeforeGuardHandler } from "./hooks/tool-before-guard";
 import { createLoopGuardHandler } from "./hooks/loop-guard";
+import { isCommandTool } from "./hooks/command-tool";
+import { markGraphDirty } from "../application/graph/freshness";
 import { createContextCompressTransformHandler } from "./hooks/context-compress-transform";
 import type { CompactionEvent, PromptEvent, MessagesEvent, OptionsEvent, PluginEvent, PluginHooks, SystemEvent, ToolAfterEvent, ToolBeforeEvent } from "./hooks/types";
 import { runToolResultPipeline, wrapHookHandlerAsTransformer, type ToolResultTransformer } from "./tool-result-pipeline";
@@ -66,7 +68,7 @@ export function createHookHandlers(
   const messagesTransformHandler = createMessagesTransformHandler(store, memConfig, currentSessionId);
   const contextCompressHandler = createContextCompressTransformHandler(store, memConfig, currentSessionId);
   const graphRefreshHandler = createGraphRefreshHandler(memConfig, directory);
-  const graphContextHandler = createGraphContextHandler(memConfig);
+  const graphContextHandler = createGraphContextHandler(memConfig, directory);
   const graphEditCheckHandler = createGraphEditCheckHandler(memConfig, directory);
   const graphSearchHintHandler = createGraphSearchHintHandler(memConfig, directory);
   const injectionDigestHandler = createInjectionDigestHandler(store, memConfig, currentSessionId);
@@ -170,6 +172,15 @@ export function createHookHandlers(
         ...(event.title !== undefined ? { title: event.title } : {}),
         ...(event.metadata !== undefined ? { metadata: event.metadata } : {}),
       };
+      // Shell commands mutate files OUTSIDE the edit/write hooks (git
+      // checkout/apply, formatters, codegen) — mark the graph dirty so every
+      // graph consumer lazily hash-diff catches up on its next read.
+      if (isCommandTool(raw.tool)) {
+        const command = typeof (raw.args as { command?: unknown } | undefined)?.command === "string"
+          ? ((raw.args as { command: string }).command)
+          : "";
+        markGraphDirty(directory, `shell: ${command.slice(0, 120)}`);
+      }
       const result = await runToolResultPipeline(raw, toolAfterPipeline);
       // copy pipeline result back onto the event
       const cur = result.current;

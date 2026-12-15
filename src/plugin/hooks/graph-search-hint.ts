@@ -1,4 +1,5 @@
 import { ensureBackgroundGraph, getActiveGraph } from "../../application/graph/build";
+import { ensureGraphFresh } from "../../application/graph/freshness";
 import { isCommandTool } from "./command-tool";
 import { searchNodes } from "../../application/graph/query";
 import type { MemConfig } from "../../infrastructure/config/config";
@@ -45,6 +46,9 @@ export function createGraphSearchHintHandler(config: MemConfig, directory: strin
       }
 
       if (!query || query.length < 2) return;
+
+      // Freshness gate: hints must reflect the current tree, not the last build.
+      await ensureGraphFresh(root, maxFiles);
 
       const graph = getActiveGraph();
       if (!hasGraph(graph)) {

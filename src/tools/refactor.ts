@@ -2,6 +2,7 @@ import { tool } from "./define-tool";
 import { wrapWithTracking } from "./shared";
 import { TOOL_INSTRUCTIONS } from "./tool-instructions";
 import { getActiveGraph, ensureBackgroundGraph, buildGraph } from "../application/graph/build";
+import { ensureGraphFresh } from "../application/graph/freshness";
 import type { CodeGraph } from "../application/graph/graph";
 import { analyzeSymbolImpact, analyzeFileImpact } from "../application/refactor/impact";
 import { preview, apply, undo, listBackups, clearBackups, type EditOp } from "../application/refactor/safety";
@@ -50,6 +51,8 @@ export async function executeRefactorTool(params: RefactorToolParams, root?: str
       if (!params.symbol && !params.file) {
         return { mode: "impact", error: 'either "symbol" or "file" is required' };
       }
+      // Freshness gate: blast radius must reflect the current tree.
+      await ensureGraphFresh(projectRoot);
       const graph = resolveGraph(projectRoot);
       if (params.symbol) {
         return { mode: "impact", kind: "symbol", ...analyzeSymbolImpact(projectRoot, graph, params.symbol) };

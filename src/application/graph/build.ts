@@ -217,15 +217,23 @@ export function incrementalBuildGraph(existingGraph: CodeGraph, root: string, ma
   };
 }
 
-export function refreshGraphFile(filePath: string, content: string): void {
+/**
+ * Re-extract one file into the active graph. Returns false ONLY on an
+ * extraction failure (callers then mark the graph dirty so the lazy
+ * hash-diff catch-up retries) — a missing graph or a file too small to
+ * index is a successful no-op, not a failure.
+ */
+export function refreshGraphFile(filePath: string, content: string): boolean {
   const graph = getActiveGraph();
-  if (!graph || content.length < 100) return;
+  if (!graph || content.length < 100) return true;
   try {
     // Route through a subprocess batch too: loading WASM in opencode's process even for
     // single files recreates the accumulation bug across many distinct edits in a session.
     extractInBatches(graph, [filePath]);
+    return true;
   } catch {
-    // single-file re-extract failed silently — will be picked up by idle rebuild
+    // single-file re-extract failed — caller marks dirty for hash-diff catch-up
+    return false;
   }
 }
 

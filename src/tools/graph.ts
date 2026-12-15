@@ -1,5 +1,6 @@
 import { tool } from "../tools/define-tool";
 import { getActiveGraph, ensureBackgroundGraph, buildGraph } from "../application/graph/build";
+import { ensureGraphFresh } from "../application/graph/freshness";
 import type { CodeGraph } from "../application/graph/graph";
 import { callers, callees, callChain, searchNodes, explain, shortestPath, getFileContext } from "../application/graph/query";
 import { trackGraphTool } from "../application/graph/usage";
@@ -213,6 +214,9 @@ export function createGraphPluginTool(root?: string) {
       limit: tool.schema.number().int().optional().describe(TOOL_INSTRUCTIONS.graph.args.limit),
     },
     async execute(args: Record<string, unknown>) {
+      // Freshness gate: hash-diff catch-up before querying (no-op when clean),
+      // so shell/external mutations can't serve stale relations.
+      await ensureGraphFresh(root);
       const result = executeGraphTool(args as unknown as GraphToolParams, root);
       return { output: JSON.stringify(result, null, 2) };
     },
