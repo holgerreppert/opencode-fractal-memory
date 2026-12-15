@@ -283,18 +283,20 @@ export function getFileContext(graph: CodeGraph, filePath: string): FileContextR
         if (tAttrs.file) imports.push(tAttrs.file);
       }
     });
-    g.forEachInEdge(fileId, (_k: string, _attrs: any, source: string) => {
+    g.forEachInEdge(fileId, (_k: string, attrs: any, source: string) => {
+      const e = attrs as unknown as { relation: string };
+      if (e.relation !== "imports") return;
       const sAttrs = g.getNodeAttributes(source) as unknown as NodeData;
       if (sAttrs.type === "file" && sAttrs.file) dependents.push(sAttrs.file);
     });
   } else {
-    g.forEachEdge((_key: string, _attrs: any, source: string, target: string, srcAttrs: any) => {
-      const e = srcAttrs as unknown as { relation: string };
+    g.forEachEdge((_key: string, attrs: any, source: string, target: string) => {
+      const e = attrs as unknown as { relation: string };
       if (source === fileId && e.relation === "imports") {
         const tAttrs = g.getNodeAttributes(target) as unknown as NodeData;
         if (tAttrs.file) imports.push(tAttrs.file);
       }
-      if (target === fileId) {
+      if (target === fileId && e.relation === "imports") {
         const sAttrs = g.getNodeAttributes(source) as unknown as NodeData;
         if (sAttrs.type === "file" && sAttrs.file) dependents.push(sAttrs.file);
       }
