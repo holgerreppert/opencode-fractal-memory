@@ -9,6 +9,7 @@ import { createContextTool } from "../tools/consolidated/context";
 import { createLearnTool } from "../tools/consolidated/learn";
 import { createJournalTool } from "../tools/consolidated/journal";
 import { createGraphPluginTool } from "../tools/graph";
+import { createRefactorTool } from "../tools/refactor";
 import { createSkeletonizeTool } from "../tools/consolidated/skeletonize";
 import { createContextCompressTool } from "../tools/context-compress";
 import { createSessionMessagesTool } from "../tools/session-messages";
@@ -105,6 +106,7 @@ export function createToolMap(
     learn: createLearnTool(store, session),
     journal: createJournalTool(journalStore, journalCtx, store),
     graph: createGraphPluginTool(directory),
+    refactor: createRefactorTool(directory),
     skeletonize: createSkeletonizeTool(),
     memory_session_messages: createSessionMessagesTool(session),
   };

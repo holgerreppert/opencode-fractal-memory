@@ -8,7 +8,7 @@
  *
  * Registered tools (see createToolMap in src/plugin/tools.ts):
  *   archivecontext, expand, memory, memory_search/fetch/get/set,
- *   project_hub, context, learn, journal, graph, skeletonize,
+ *   project_hub, context, learn, journal, graph, refactor, skeletonize,
  *   memory_session_messages
  * plus the two MCP-server tools that carry their own text (mcp_memory,
  * mcp_graph). The MCP `expand` tool reuses `expand` here directly.
@@ -511,6 +511,49 @@ Relations:
       to: "Target node id for path",
       id: "Node id for explain",
       limit: "Max results",
+    },
+  },
+
+  // =========================================================================
+  // refactor — impact analysis + safety-wrapped file mutations. Two hard
+  // rules the description must keep: dryRun defaults to TRUE (nothing is
+  // written without dryRun:false), and impact is read-only (mutations only
+  // via apply/undo). Relations/modes list must stay in sync with
+  // executeRefactorTool in src/tools/refactor.ts.
+  // =========================================================================
+  refactor: {
+    description: `Refactoring tool — impact analysis (read-only) + safety-wrapped file edits. Two hard rules:
+  1. ALWAYS start with mode="impact" to see blast radius before changing anything.
+  2. apply is DRY-RUN BY DEFAULT — it writes nothing until you pass dryRun:false.
+
+Modes:
+  impact  — read-only blast radius for a symbol OR a file. Returns definitions,
+            graph callers, exact textual occurrence sites (file:line counts),
+            export status, importers, and a risk verdict (low/medium/high) with
+            notes (ambiguity, cross-file reach, graph staleness). NEVER writes.
+  apply   — apply literal find/replace ops with the safety wrapper. Default
+            dryRun:true returns a unified diff and touches nothing. With
+            dryRun:false: every file is backed up to .refactor-backup/<ts>/
+            FIRST, then written, then optionally verified (verifyCommand, e.g.
+            "bun test") — verification failure auto-restores the backup.
+            All-or-nothing: any stale/invalid op aborts the whole batch.
+  undo    — restore files from a backup (newest by default, or backup=<name>).
+  backups — list available backups (backup="clear" deletes them all).
+
+Workflow for a rename/refactor:
+  1. refactor(mode="impact", symbol="oldName")   → risk + exact sites
+  2. build ops: [{file, find, replace, count}]   → count = occurrences from step 1
+  3. refactor(mode="apply", ops, dryRun)         → read the diff (default!)
+  4. refactor(mode="apply", ops, dryRun:false, verifyCommand="bun test")
+  5. if verify fails it restores itself; otherwise undo with mode="undo"`,
+    args: {
+      mode: "impact | apply | undo | backups — start with impact",
+      symbol: "Target symbol name for mode=impact (e.g. \"renameUser\")",
+      file: "Project-relative file path for mode=impact (alternative to symbol)",
+      ops: "mode=apply: [{file, find, replace, count?}] — literal find/replace, count guards against stale plans",
+      dryRun: "mode=apply: default TRUE (diff only, no writes). Pass false to actually write.",
+      verifyCommand: "mode=apply with dryRun:false: command run after writing (e.g. \"bun test\"); non-zero exit auto-restores the backup",
+      backup: "mode=undo: backup name to restore (default newest). mode=backups: \"clear\" deletes all backups.",
     },
   },
 
