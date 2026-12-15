@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { wrapWasmModule, type RawWasmModule, type WasmModule } from "./graph/extract";
 
 type WasmProcessResult = {
   readonly language: string;
@@ -201,26 +202,18 @@ function regexSkeleton(filePath: string, source: string): string | null {
 }
 
 function astSkeleton(source: string, lang: string): string | null {
-  let wasmMod: any;
+  let wasmMod: WasmModule;
   try {
     const req = createRequire(import.meta.url);
-    const resolved = req.resolve("@kreuzberg/tree-sitter-language-pack-wasm");
+    const resolved = req.resolve("@xberg-io/tree-sitter-language-pack-wasm");
     if (req.cache?.[resolved]) delete req.cache[resolved];
-    wasmMod = req("@kreuzberg/tree-sitter-language-pack-wasm");
+    wasmMod = wrapWasmModule(req("@xberg-io/tree-sitter-language-pack-wasm") as RawWasmModule);
   } catch (e) {
     throw new Error(`fresh WASM load failed: ${e instanceof Error ? e.message : String(e)}`);
   }
-  if (!wasmMod || typeof wasmMod.process !== "function") {
-    throw new Error(`fresh WASM load returned ${wasmMod ? "module without process()" : "null/undefined"}`);
-  }
   let result: WasmProcessResult;
   try {
-    result = wasmMod.process(source, {
-      language: lang,
-      structure: true,
-      symbols: true,
-      imports: true,
-    });
+    result = wasmMod.process(source, lang);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     const stack = (e as Error)?.stack?.split("\n").slice(0, 4).join(" ");

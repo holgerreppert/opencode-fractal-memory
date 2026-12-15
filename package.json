@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "@huggingface/tokenizers": "^0.1.3",
-    "@kreuzberg/tree-sitter-language-pack-wasm": "^1.10.9",
+    "@xberg-io/tree-sitter-language-pack-wasm": "^2.2.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@skeletonlabs/skeleton-svelte": "^5.0.0",
     "@types/three": "^0.185.4",

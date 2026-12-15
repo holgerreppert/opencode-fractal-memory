@@ -35,7 +35,7 @@ What the script does:
 1. Runs `bun run build` (unless `--skip-build`)
 2. Wipes `~/.cache/opencode/packages/opencode-fractal-memory@latest/node_modules/opencode-fractal-memory/` (the ONLY location OpenCode loads — beacon-proven via `PLUGIN_LOADED_FROM` in `~/.config/opencode/logs/memory-plugin.log`; the legacy `~/.config/opencode/node_modules` copy is also cleaned for npm-pack compat, but is never read by OpenCode)
 3. Copies ALL top-level files into the cache: `dist management package.json LICENSE README.md commands agent scripts`
-4. Copies runtime deps into the cache location's own `node_modules/`: graphology family, `@kreuzberg/tree-sitter-language-pack-wasm`, onnxruntime, events, pandemonium, `@yomguithereal/helpers`, mnemonist, obliterator
+4. Copies runtime deps into the cache location's own `node_modules/`: graphology family, `@xberg-io/tree-sitter-language-pack-wasm`, onnxruntime, events, pandemonium, `@yomguithereal/helpers`, mnemonist, obliterator
 5. Prints the installed version + a RESTART REQUIRED warning; exits non-zero if `dist` is missing from the cache
 
 VS Code: use the "Dev Install Plugin (build+clean+sync)" launch config in `.vscode/launch.json`.

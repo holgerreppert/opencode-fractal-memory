@@ -78,7 +78,7 @@ const NESTED_DEPS = [
   "obliterator",
   "onnxruntime-node",
   "onnxruntime-web",
-  "@kreuzberg/tree-sitter-language-pack-wasm",
+  "@xberg-io/tree-sitter-language-pack-wasm",
   "@yomguithereal/helpers",
   "@opentui/core",
   "@opentui/solid",

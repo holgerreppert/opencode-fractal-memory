@@ -5,6 +5,8 @@
 **Project:** `bewerberapp`
 **Severity:** Critical — opencode crashed 3× while compacting with native opencode compaction; plugin had to be disabled.
 
+> **Status (2026-12-16): superseded for the graph-WASM part.** The graph extraction dependency migrated from `@kreuzberg/tree-sitter-language-pack-wasm@1.10.9` to the maintained successor `@xberg-io/tree-sitter-language-pack-wasm@2.2.0`, which also fixed the *silent* runtime death documented below (empty `process()` results after certain files → 175 zero-symbol files). Per-batch subprocess isolation is retained as defense-in-depth. The compaction/memory-stacking findings below remain valid as historical context.
+
 ## Summary
 
 The plugin runs **in-process inside opencode**, so its memory footprint is opencode's

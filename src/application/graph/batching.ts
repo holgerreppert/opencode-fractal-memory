@@ -85,8 +85,19 @@ export function extractInBatches(graph: CodeGraph, files: string[]): number {
       mergeGraphJSON(graph, out.graph);
       extractErrors += out.stats.extractErrors;
       spawnedAny = true;
+      memLog("info", "graph", "extract batch ok", {
+        files: batch.length,
+        first: batch[0]?.split("/").slice(-2).join("/") ?? "",
+        extractErrors: out.stats.extractErrors,
+        extractErrorsTotal: extractErrors,
+      });
     } else {
       extractErrors += batch.length;
+      memLog("warn", "graph", "extract batch failed (worker)", {
+        files: batch.length,
+        first: batch[0]?.split("/").slice(-2).join("/") ?? "",
+        extractErrorsTotal: extractErrors,
+      });
     }
   }
   if (!spawnedAny) {

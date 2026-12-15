@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import type { CodeGraph } from "./graph";
+import { memLog } from "../../logging";
 
 // Types for the wasm-bindgen generated classes
 interface WasmProcessResult {
@@ -40,10 +41,51 @@ interface WasmSpan {
   readonly endColumn: number;
 }
 
+/** Flat extraction surface: language passed as a plain string (2.x config quirk hidden here). */
 export type WasmModule = {
-  availableLanguages(): string[];
-  process(source: string, config: Record<string, unknown>): WasmProcessResult;
+  process(source: string, lang: string): WasmProcessResult;
 };
+
+/**
+ * Raw @xberg-io/tree-sitter-language-pack-wasm 2.x module. Breaking change vs
+ * 1.x: process() takes a WasmProcessConfig instance — plain objects throw
+ * "expected instance of WasmProcessConfig".
+ */
+export type RawWasmModule = {
+  WasmProcessConfig: new (language?: string | null, features?: number[] | null) => { free(): void };
+  WasmFeature: { Structure: number; Symbols: number; Imports: number };
+  process(source: string, config: { free(): void }): WasmProcessResult;
+};
+
+/**
+ * Adapt the raw 2.x module to {@link WasmModule}: one WasmProcessConfig per
+ * call with structure+symbols+imports (the old plain-object config shape).
+ * The config is freed in finally — process() consumes it on success (free
+ * then throws a caught "null pointer"), and a pre-consume throw would leak it.
+ */
+export function wrapWasmModule(raw: RawWasmModule): WasmModule {
+  if (!raw || typeof raw.process !== "function" || typeof raw.WasmProcessConfig !== "function" || !raw.WasmFeature) {
+    throw new Error(`invalid language-pack module: ${raw ? "missing process()/WasmProcessConfig()/WasmFeature" : "null/undefined"}`);
+  }
+  return {
+    process(source, lang) {
+      const cfg = new raw.WasmProcessConfig(lang, [
+        raw.WasmFeature.Structure,
+        raw.WasmFeature.Symbols,
+        raw.WasmFeature.Imports,
+      ]);
+      try {
+        return raw.process(source, cfg);
+      } finally {
+        try {
+          cfg.free();
+        } catch {
+          /* already consumed by process() */
+        }
+      }
+    },
+  };
+}
 
 const EXT_TO_LANG: Record<string, string> = {
   ".ts": "typescript", ".tsx": "tsx", ".mts": "typescript", ".cts": "typescript",
@@ -205,14 +247,19 @@ export function extractFile(
 
   let result: WasmProcessResult | undefined;
   try {
-    result = wasmMod.process(content, {
-      language: lang,
-      structure: true,
-      symbols: true,
-      imports: true,
-    });
-  } catch {
+    result = wasmMod.process(content, lang);
+  } catch (err) {
     _extProcessFailed++;
+    // Diagnose WASM poison: log the exact file + error so a corrupting file
+    // (e.g. a huge/minified bundle → "Out of bounds memory access") is
+    // identifiable. After such a failure EVERY later process() call fails
+    // with "Unreachable code should not be executed" (dead singleton runtime).
+    memLog("warn", "graph", "extract process failed", {
+      file: filePath,
+      lang,
+      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+      processFailedTotal: _extProcessFailed,
+    });
     return;
   }
 
