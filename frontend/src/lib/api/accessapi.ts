@@ -24,6 +24,12 @@ export const api = {
 	search: (q: string, scope = 'project', mode: string = 'hybrid') =>
 		fetchJson<unknown[]>(`/api/search?q=${encodeURIComponent(q)}&scope=${scope}&mode=${mode}`),
 	graph: (query: string) => fetchJson<{ nodes: any[]; edges: any[] }>(`/api/graph/export`),
+	graphInfo: (project?: string) =>
+		fetchJson<Record<string, any>>(`/api/graph${project ? `?project=${encodeURIComponent(project)}` : ''}`),
+	graphRelations: (params: Record<string, string>) =>
+		fetchJson<unknown>(`/api/graph/relations?${new URLSearchParams(params).toString()}`),
+	graphBuild: (project?: string) =>
+		fetchJson<Record<string, any>>(`/api/graph/build${project ? `?project=${encodeURIComponent(project)}` : ''}`, { method: 'POST' }),
 	telemetry: () => fetchJson<{ metrics: unknown }>(`/api/telemetry`),
 	config: () => fetchJson<Record<string, any>>(`/api/config`),
 	configSave: (data: Record<string, any>) => fetchJson<{ success: boolean }>(`/api/config`, { method: 'PUT', body: JSON.stringify(data) }),

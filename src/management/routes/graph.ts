@@ -6,7 +6,7 @@ import { buildGraph, incrementalBuildGraph, type BuildResult } from "../../appli
 import { analyze } from "../../application/graph/analyze";
 import { generateReport } from "../../application/graph/report";
 import { loadGraphCache, listCachedGraphs } from "../../application/graph/persist";
-import { shortestPath, explain, searchNodes } from "../../application/graph/query";
+import { shortestPath, explain, searchNodes, callers, callees, callChain, getFileContext } from "../../application/graph/query";
 import { trackSearch, trackPath, trackExplain, trackExport, getGraphUsageStats, readPluginGraphUsage, type GraphUsageStats } from "../../application/graph/usage";
 import { jsonResponse } from "./common";
 
@@ -22,6 +22,7 @@ export function registerGraphRoutes(router: Router): void {
   router.get(/^\/api\/graph\/search$/, (req) => handleGraphSearch(req));
   router.post(/^\/api\/graph\/path$/, (req) => handleGraphPath(req));
   router.post(/^\/api\/graph\/explain$/, (req) => handleGraphExplain(req));
+  router.get(/^\/api\/graph\/relations$/, (req) => handleGraphRelations(req));
   router.get(/^\/api\/graph\/export$/, (req) => handleGraphExport(req));
   router.get(/^\/api\/graph\/usage$/, () => handleGraphUsage());
 }
@@ -222,6 +223,44 @@ async function handleGraphExplain(req: Request): Promise<Response> {
   const result = explain(loaded.result.graph, body.id);
   if (!result) return jsonResponse({ error: "Node not found" }, 404);
   return jsonResponse(result);
+}
+
+// Relation queries mirroring the agent-facing graph tool (callers, callees,
+// call_chain, imports, dependents, search, explain) so the management graph
+// tab can explore the same relations the agent sees.
+function handleGraphRelations(req: Request): Response {
+  const loaded = getOrLoadProject(projectParam(req));
+  if (!loaded) return jsonResponse({ error: "No graph built" }, 400);
+  const url = new URL(req.url);
+  const relation = url.searchParams.get("relation") ?? "";
+  const name = url.searchParams.get("name") ?? "";
+  const id = url.searchParams.get("id") ?? "";
+  const file = url.searchParams.get("file") ?? "";
+  const depthRaw = Number(url.searchParams.get("depth") ?? "3");
+  const depth = Number.isFinite(depthRaw) ? Math.min(Math.max(depthRaw, 1), 8) : 3;
+  const graph = loaded.result.graph;
+  switch (relation) {
+    case "callers":
+      return jsonResponse(callers(graph, name));
+    case "callees":
+      return jsonResponse(callees(graph, name));
+    case "call_chain":
+      return jsonResponse(callChain(graph, name, depth));
+    case "imports":
+    case "dependents": {
+      const context = getFileContext(graph, file, loaded.root);
+      if (!context) return jsonResponse({ error: `File not in graph: ${file}` }, 404);
+      return jsonResponse(relation === "imports" ? context.imports : context.dependents);
+    }
+    case "search":
+      return jsonResponse(name.trim() ? searchNodes(graph, name) : []);
+    case "explain": {
+      const result = explain(graph, id);
+      return result ? jsonResponse(result) : jsonResponse({ error: "Node not found" }, 404);
+    }
+    default:
+      return jsonResponse({ error: `Unknown relation "${relation}"` }, 400);
+  }
 }
 
 function handleGraphUsage(): Response {
