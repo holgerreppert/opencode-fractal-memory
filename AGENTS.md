@@ -114,6 +114,8 @@ bun run test:slow         # benchmark evals only — the two slow files (needs t
 bun run test:coverage     # coverage run
 ```
 
+- **bun is the SINGLE package manager** (decision 2026-12-16) — never run `npm install` in this repo. `bun.lock` is the only lockfile; root + frontend `package-lock.json` were deleted (no consumers: no `npm ci`, no Dependabot, CI installs via `bun install`) and `package-lock.json` is in `.gitignore`. npm appears only as the CI publish vehicle (`npm publish` in `publish.yml`) and in consumer-facing install docs.
+
 - **The server plugin loads from the REPO PATH registered in `opencode.json`** (written by `ensureGlobalRegistration` in `scripts/dev-install.ts`) — beacon-proven via the `PLUGIN_LOADED_FROM` startup log (see `memory-plugin.log`); stale entries (npm spec, cache paths, `~/.config/opencode/node_modules`) are stripped as they cause "Plugin failed" popups. The cache copy is kept for npm-pack compat + TUI spec resolution only. Never hand-edit registrations — use `bun run dev-install`
 - Run `bun run lint` before committing — must be 0 errors, 0 warnings
 - Migration version in `definitions.ts` must increment; never modify existing migrations; bump `CURRENT_VERSION` in `src/storage/migrations/index.ts` to match

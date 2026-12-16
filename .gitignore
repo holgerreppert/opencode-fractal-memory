@@ -24,3 +24,6 @@ docs/questions/
 docs/sqlitesqls/
 .playwright-mcp/
 .refactor-backup/
+
+# bun is the single package manager (decision 2026-12-16) — npm only as CI publish vehicle
+package-lock.json
