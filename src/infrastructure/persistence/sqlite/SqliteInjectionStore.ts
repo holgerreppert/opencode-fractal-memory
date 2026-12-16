@@ -5,7 +5,7 @@ import {
   markInjectionProcessed as markProcessed,
   finalizeInjection as finalizeInjectionRow,
   insertInjectionFeedback, queryInjectionMetrics,
-  queryInjectionFeedbackByStrategy,
+  queryInjectionFeedbackByStrategy, stampTaskOutcome as stampOutcomeRow,
   bumpInjectionVerdict,
   updateMemoryToolCall,
   insertIntentLine as insertIntentLineRow,
@@ -94,10 +94,15 @@ export class SqliteInjectionStore implements InjectionStore {
 
   async getInjectionFeedbackByStrategy(): Promise<Array<{
     strategy: string; count: number; upvotes: number; downvotes: number;
-    avgEffectiveness: number;
+    avgEffectiveness: number; successes: number; failures: number;
   }>> {
     const db = await this.provider.getDb();
     return queryInjectionFeedbackByStrategy(db);
+  }
+
+  async stampTaskOutcome(sessionId: string, outcome: "success" | "partial" | "failed"): Promise<number> {
+    const db = await this.provider.getDb();
+    return stampOutcomeRow(db, sessionId, outcome);
   }
 
   async injectNode(nodeId: string, scope: string): Promise<void> {

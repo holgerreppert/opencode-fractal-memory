@@ -49,7 +49,7 @@ function makeNode(overrides: Partial<MemoryNode> & { id: string }): MemoryNode {
 }
 
 function makeStoreWithMetrics(
-  metrics: Array<{ sessionId: string; queryText?: string; postRerankIds?: string[]; rerankStrategy?: string; injectionUpvotes?: number; injectionDownvotes?: number }>,
+  metrics: Array<{ sessionId: string; queryText?: string; postRerankIds?: string[]; rerankStrategy?: string; injectionUpvotes?: number; injectionDownvotes?: number; taskOutcome?: string }>,
   searchResults: MemoryNode[],
 ): Partial<MemoryStore> {
   return {
@@ -70,13 +70,14 @@ function makeStoreWithMetrics(
       injectionUpvotes: m.injectionUpvotes ?? 0,
       injectionDownvotes: m.injectionDownvotes ?? 0,
       effectivenessScore: null,
+      taskOutcome: m.taskOutcome ?? null,
       createdAt: Date.now(),
     })),
   } as unknown as MemoryStore;
 }
 
 function makeStoreWithSearch(
-  metrics: Array<{ sessionId: string; queryText?: string; postRerankIds?: string[]; rerankStrategy?: string; injectionUpvotes?: number; injectionDownvotes?: number }>,
+  metrics: Array<{ sessionId: string; queryText?: string; postRerankIds?: string[]; rerankStrategy?: string; injectionUpvotes?: number; injectionDownvotes?: number; taskOutcome?: string }>,
   searchResults: MemoryNode[],
 ): Partial<MemoryStore> {
   const store = makeStoreWithMetrics(metrics, searchResults) as Record<string, unknown>;
@@ -200,6 +201,31 @@ describe("replaySessionQueries", () => {
     expect(drilldown.avgScore).toBeCloseTo(0.3, 5);
     expect(keyword.avgScore).toBeCloseTo(0.8, 5);
     expect(result.bestStrategyId).not.toBe("drilldown");
+  });
+
+  test("stamped task_outcome shifts the feedback score without votes", async () => {
+    const node1 = makeNode({ id: "n1" });
+    // Failed session, no explicit votes: outcome term (−0.25) makes the
+    // producer's feedback negative → agreement revoked (0.6 → 0.0 credit).
+    const failedStore = makeStoreWithSearch(
+      [{ sessionId: "s1", queryText: "test query", postRerankIds: ["n1"], rerankStrategy: "drilldown", taskOutcome: "failed" }],
+      [node1],
+    ) as unknown as MemoryStore;
+    const failed = await replaySessionQueries(failedStore, embed, "s1", { maxRevisions: 0 });
+    const failedProducer = failed.strategies.find(s => s.strategyId === "drilldown")!;
+    const failedChallenger = failed.strategies.find(s => s.strategyId === "keyword")!;
+    expect(failedProducer.avgScore).toBeLessThan(failedChallenger.avgScore);
+
+    // Successful session, no votes: outcome term (+0.25) keeps the producer
+    // credited even with zero explicit feedback.
+    const okStore = makeStoreWithSearch(
+      [{ sessionId: "s1", queryText: "test query", postRerankIds: ["n1"], rerankStrategy: "drilldown", taskOutcome: "success" }],
+      [node1],
+    ) as unknown as MemoryStore;
+    const ok = await replaySessionQueries(okStore, embed, "s1", { maxRevisions: 0 });
+    const okProducer = ok.strategies.find(s => s.strategyId === "drilldown")!;
+    const okChallenger = ok.strategies.find(s => s.strategyId === "keyword")!;
+    expect(okProducer.avgScore).toBeGreaterThanOrEqual(okChallenger.avgScore);
   });
 
   test("hybrid strategies search the project corpus (projectName parity)", async () => {

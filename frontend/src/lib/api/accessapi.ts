@@ -55,7 +55,7 @@ export const api = {
 				superseded?: number;
 			}>;
 		};
-		injectionStats: Array<{ strategy: string; count: number; upvotes: number; downvotes: number; avgEffectiveness: number }>;
+		injectionStats: Array<{ strategy: string; count: number; upvotes: number; downvotes: number; avgEffectiveness: number; successes: number; failures: number }>;
 		config: { enabled: boolean; replayQueries: number; sweepThreshold: number; switchMargin: number; applyToInjection: boolean; explorationRate: number };
 	}>(`/api/dream-rsi`),
 } as const;

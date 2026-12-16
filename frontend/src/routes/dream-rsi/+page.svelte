@@ -22,7 +22,7 @@
 		demoted?: number;
 		superseded?: number;
 	};
-	type InjectionStat = { strategy: string; count: number; upvotes: number; downvotes: number; avgEffectiveness: number };
+	type InjectionStat = { strategy: string; count: number; upvotes: number; downvotes: number; avgEffectiveness: number; successes: number; failures: number };
 	type DreamConfig = { enabled: boolean; replayQueries: number; sweepThreshold: number; switchMargin: number; applyToInjection: boolean; explorationRate: number };
 	type TimelineItem =
 		| { ts: number; type: 'replay'; run: Run }
@@ -393,6 +393,7 @@
 								<th class="text-right p-2">&uarr; Upvotes</th>
 								<th class="text-right p-2">&darr; Downvotes</th>
 								<th class="text-right p-2">Avg Effectiveness</th>
+								<th class="text-right p-2">Outcome</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -403,6 +404,15 @@
 									<td class="p-2 text-right text-success-500">{st.upvotes}</td>
 									<td class="p-2 text-right text-error-500">{st.downvotes}</td>
 									<td class="p-2 text-right font-mono">{st.avgEffectiveness.toFixed(3)}</td>
+									<td class="p-2 text-right font-mono">
+										{#if st.successes === 0 && st.failures === 0}
+											<span class="opacity-60">&mdash;</span>
+										{:else}
+											<span class="text-success-500">{st.successes}&#10003;</span>
+											<span class="opacity-50"> / </span>
+											<span class="text-error-500">{st.failures}&#10005;</span>
+										{/if}
+									</td>
 								</tr>
 							{/each}
 						</tbody>

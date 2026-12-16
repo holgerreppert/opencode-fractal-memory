@@ -268,17 +268,42 @@ export function querySessionMetrics(
   };
 }
 
+/**
+ * Stamp a session-level task_outcome onto every injection_metrics row of the
+ * session that has none yet. Manual `learn(mode=injection_feedback)` outcomes
+ * are never overwritten (they are per-session judgements the agent made
+ * explicitly); this only fills the blanks so replay can ground in them.
+ * Returns the number of rows stamped.
+ */
+export async function stampTaskOutcome(
+  db: Database,
+  sessionId: string,
+  outcome: "success" | "partial" | "failed",
+): Promise<number> {
+  return withRetry(() => {
+    const res = db.run(
+      `UPDATE injection_metrics SET task_outcome = ?
+       WHERE session_id = ? AND task_outcome IS NULL`,
+      [outcome, sessionId],
+    );
+    return Number(res.changes ?? 0);
+  });
+}
+
 export interface InjectionFeedbackStat {
   strategy: string;
   count: number;
   upvotes: number;
   downvotes: number;
   avgEffectiveness: number;
+  successes: number;
+  failures: number;
 }
 
 /** Real injection-feedback stats grouped by rerank_strategy. Rows with a
  *  NULL rerank_strategy (the pre-rerank-era majority) are grouped as
- *  "(unrecorded)" rather than dropped — the panel should show their size. */
+ *  "(unrecorded)" rather than dropped — the panel should show their size.
+ *  `successes`/`failures` count task_outcome stamps (outcome grounding). */
 export function queryInjectionFeedbackByStrategy(db: Database): InjectionFeedbackStat[] {
   try {
     const rows = db.query(
@@ -286,7 +311,9 @@ export function queryInjectionFeedbackByStrategy(db: Database): InjectionFeedbac
               COUNT(*) AS count,
               COALESCE(SUM(injection_upvotes), 0) AS upvotes,
               COALESCE(SUM(injection_downvotes), 0) AS downvotes,
-              COALESCE(AVG(effectiveness_score), 0) AS avg_effectiveness
+              COALESCE(AVG(effectiveness_score), 0) AS avg_effectiveness,
+              COALESCE(SUM(CASE WHEN task_outcome = 'success' THEN 1 ELSE 0 END), 0) AS successes,
+              COALESCE(SUM(CASE WHEN task_outcome = 'failed' THEN 1 ELSE 0 END), 0) AS failures
        FROM injection_metrics
        GROUP BY COALESCE(rerank_strategy, '(unrecorded)')
        ORDER BY count DESC`
@@ -296,6 +323,8 @@ export function queryInjectionFeedbackByStrategy(db: Database): InjectionFeedbac
       upvotes: number | null;
       downvotes: number | null;
       avg_effectiveness: number | null;
+      successes: number | null;
+      failures: number | null;
     }>;
     return rows.map(r => ({
       strategy: r.strategy,
@@ -303,6 +332,8 @@ export function queryInjectionFeedbackByStrategy(db: Database): InjectionFeedbac
       upvotes: r.upvotes ?? 0,
       downvotes: r.downvotes ?? 0,
       avgEffectiveness: Math.round((r.avg_effectiveness ?? 0) * 1000) / 1000,
+      successes: r.successes ?? 0,
+      failures: r.failures ?? 0,
     }));
   } catch {
     return [];

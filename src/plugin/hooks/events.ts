@@ -8,6 +8,7 @@ import { getSessionCache, recordSessionCache } from "../../application/command-c
 import { cleanupMiddleTermCaptures } from "../state";
 import { ensureBackgroundGraph } from "../../application/graph/build";
 import { replaySessionQueries, formatReplayResult, persistBestStrategy, sweepNodeRatings, adaptBeta, recordSweepOnPersist } from "../../application/dream-rsi";
+import { stampSessionOutcome } from "../../application/outcome-grounding";
 import type { SessionApi } from "../session-api";
 import type { PluginHooks } from "./types";
 
@@ -89,6 +90,17 @@ export function createEventHandler(
       const maxFiles = config.graph.maxFiles ?? 5000;
       ensureBackgroundGraph(root, maxFiles);
       tasks.push("graph-rebuild");
+    }
+
+    // Outcome grounding: infer the session's task outcome from
+    // session_metrics and stamp it onto injection_metrics rows that have
+    // none, so replay scores can ground in real outcomes. Runs before the
+    // Dream-RSI replay below (which reads those rows). Feature-detected —
+    // partial stores skip silently.
+    try {
+      await stampSessionOutcome(store, sessionId);
+    } catch (err) {
+      memLog("warn", "events", "Outcome stamping failed", { sessionId, error: String(err) });
     }
 
     // Dream-RSI: replay session queries against alternative strategies

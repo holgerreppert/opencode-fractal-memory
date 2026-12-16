@@ -94,11 +94,18 @@ function computeFeedbackScore(metric: {
   injectionUpvotes?: number;
   injectionDownvotes?: number;
   effectivenessScore?: number | null;
+  taskOutcome?: string | null;
 }): number {
   const upvotes = metric.injectionUpvotes ?? 0;
   const downvotes = metric.injectionDownvotes ?? 0;
   const effectiveness = metric.effectivenessScore ?? 0;
-  return (upvotes - downvotes) * 0.5 + effectiveness * 0.5;
+  // Outcome grounding: a stamped session outcome shifts the score even when
+  // nobody voted — failed sessions dampen, successful ones lift. Half weight
+  // so explicit votes still dominate.
+  const outcomeTerm = metric.taskOutcome === "success" ? 0.25
+    : metric.taskOutcome === "failed" ? -0.25
+    : 0;
+  return (upvotes - downvotes) * 0.5 + effectiveness * 0.5 + outcomeTerm;
 }
 
 /**
@@ -705,6 +712,8 @@ export interface DreamRsiDashboardData {
     upvotes: number;
     downvotes: number;
     avgEffectiveness: number;
+    successes: number;
+    failures: number;
   }[];
 }
 
