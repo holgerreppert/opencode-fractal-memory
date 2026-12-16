@@ -4,6 +4,10 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { buildGraph, checkGraphRoot, ensureBackgroundGraph, getBackgroundGraph } from "./build";
 
+// Keep cache artifacts in a temp dir, not ~/.config/opencode/graph-cache
+// (same rule as freshness.test.ts — cacheDir() in persist.ts).
+process.env.OPENCODE_GRAPH_CACHE_DIR = mkdtempSync(path.join(tmpdir(), "graph-cache-test-"));
+
 const created: string[] = [];
 
 function makeDir(withMarker: boolean): string {

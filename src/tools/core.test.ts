@@ -150,6 +150,36 @@ describe("MemoryRate cross-scope label resolution", () => {
     await expect(tool.execute({ label: "knowledge:ranking-system-linear-model-architecture", helpful: false }))
       .rejects.toThrow(/similar.*ranking-system/i);
   });
+
+  it("total-miss error names both searched scopes, not just the last attempt", async () => {
+    // Regression: the last lookup is always the non-preferred scope, so the
+    // raw error claimed "global:" even with scope=project passed — agents
+    // then retried scope variants of a label that exists nowhere.
+    const captured: Array<{ id: string; u: Record<string, unknown> }> = [];
+    const tool = MemoryRate(makeScopedStore({ byScope: {}, captured }));
+    await expect(tool.execute({ label: "knowledge:does-not-exist", scope: "project", helpful: true }))
+      .rejects.toThrow(/searched scopes: project, global/);
+    try {
+      await tool.execute({ label: "knowledge:does-not-exist", scope: "project", helpful: true });
+      expect.unreachable("should have thrown");
+    } catch (err) {
+      expect(String(err)).not.toContain("not found: global:knowledge:does-not-exist");
+    }
+  });
+
+  it("non-not-found lookup errors surface verbatim", async () => {
+    const captured: Array<{ id: string; u: Record<string, unknown> }> = [];
+    const store = {
+      async getNodeByLabel() { throw new Error(`Invalid label "X! Use letters/numbers…`); },
+      async getNode() { throw new Error("Memory node not found: x"); },
+      async listNodes() { return []; },
+      async updateNode(id: string, u: Record<string, unknown>) { captured.push({ id, u }); },
+      async logToolCall() { /* empty */ },
+    } as unknown as MemoryStore;
+    const tool = MemoryRate(store);
+    await expect(tool.execute({ label: "bad", helpful: true }))
+      .rejects.toThrow(/Invalid label/);
+  });
 });
 
 describe("MemoryGet score exposure", () => {

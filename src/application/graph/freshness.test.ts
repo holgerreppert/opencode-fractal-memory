@@ -5,6 +5,12 @@ import { join } from "node:path";
 import { buildGraph } from "./build";
 import { catchUpGraph, ensureGraphFresh, isGraphDirty, markGraphDirty } from "./freshness";
 
+// Redirect graph-cache writes to a temp dir — these tests build real graphs
+// whose saveGraphCache must never pollute ~/.config/opencode/graph-cache
+// (they left /tmp/graph-freshness-* rooted artifacts there). See
+// cacheDir() in persist.ts.
+process.env.OPENCODE_GRAPH_CACHE_DIR = mkdtempSync(join(tmpdir(), "graph-cache-test-"));
+
 const created: string[] = [];
 
 /** Project fixture with a package.json marker and one long code file. */

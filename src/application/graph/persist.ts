@@ -7,6 +7,15 @@ import { memLog, writeGraphLog } from "../../logging";
 
 export const GRAPH_CACHE_DIR = join(homedir(), ".config", "opencode", "graph-cache");
 
+/** Effective cache dir. The OPENCODE_GRAPH_CACHE_DIR env override exists so
+ *  tests (freshness / build-guard) point at a temp dir instead of writing
+ *  real artifacts into ~/.config/opencode/graph-cache (they polluted it with
+ *  /tmp/graph-freshness-* rooted files). Read lazily at every call so tests
+ *  can set the env var after module load. */
+function cacheDir(): string {
+  return process.env.OPENCODE_GRAPH_CACHE_DIR || GRAPH_CACHE_DIR;
+}
+
 let cacheEnabled = true;
 
 export function setGraphCacheEnabled(enabled: boolean): void {
@@ -15,7 +24,7 @@ export function setGraphCacheEnabled(enabled: boolean): void {
 
 function cachePathFor(root: string): string {
   const hash = createHash("sha256").update(root).digest("hex").slice(0, 16);
-  return join(GRAPH_CACHE_DIR, `${hash}.json`);
+  return join(cacheDir(), `${hash}.json`);
 }
 
 interface GraphCacheFile {
@@ -38,12 +47,12 @@ export interface CachedGraphInfo {
 export function listCachedGraphs(): CachedGraphInfo[] {
   if (!cacheEnabled) return [];
   try {
-    if (!existsSync(GRAPH_CACHE_DIR)) return [];
+    if (!existsSync(cacheDir())) return [];
     const out: CachedGraphInfo[] = [];
-    for (const f of readdirSync(GRAPH_CACHE_DIR)) {
+    for (const f of readdirSync(cacheDir())) {
       if (!f.endsWith(".json") || f.endsWith(".tmp")) continue;
       try {
-        const payload = JSON.parse(readFileSync(join(GRAPH_CACHE_DIR, f), "utf-8")) as GraphCacheFile;
+        const payload = JSON.parse(readFileSync(join(cacheDir(), f), "utf-8")) as GraphCacheFile;
         if (payload.version !== 5 || !payload.root) continue;
         const graph = CodeGraph.fromJSON(payload.graph);
         out.push({
@@ -65,7 +74,7 @@ export function listCachedGraphs(): CachedGraphInfo[] {
 export function saveGraphCache(root: string, graph: CodeGraph): boolean {
   if (!cacheEnabled) return false;
   try {
-    if (!existsSync(GRAPH_CACHE_DIR)) mkdirSync(GRAPH_CACHE_DIR, { recursive: true });
+    if (!existsSync(cacheDir())) mkdirSync(cacheDir(), { recursive: true });
     const target = cachePathFor(root);
     const tmp = `${target}.tmp`;
     const payload: GraphCacheFile = {

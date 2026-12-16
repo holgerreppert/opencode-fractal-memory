@@ -76,7 +76,15 @@ export async function resolveNodeByLabel(
     .sort((a, b) => b.sim - a.sim)
     .slice(0, 3)
     .map(x => `${x.n.label} (${x.n.scope})`);
-  const base = lastError instanceof Error ? lastError.message : `Memory node not found: ${label}`;
+  // The final attempt is always the non-preferred scope, so its raw
+  // "not found: global:<label>" made an explicit scope=project call claim a
+  // global lookup (agents then retried scope variants of a label that exists
+  // nowhere). Say which scopes were actually tried; genuine errors from the
+  // lookups (e.g. validateLabel's `Invalid label …`) surface verbatim.
+  const notFoundShape = lastError instanceof Error && lastError.message.startsWith("Memory node not found: ");
+  const base = notFoundShape || !(lastError instanceof Error)
+    ? `Memory node not found: ${label} (searched scopes: ${order.join(", ")})`
+    : lastError.message;
   throw new Error(similar.length > 0 ? `${base} — similar: ${similar.join(", ")}` : base);
 }
 
