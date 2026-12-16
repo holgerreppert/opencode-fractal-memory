@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodeGraph } from "./graph";
-import { extractFile, flattenStructure } from "./extract";
+import { extractFile, flattenStructure, maskOutsideRegions, svelteScriptRegions, type FlatDef } from "./extract";
 import { getFileContext } from "./query";
 
 function span(startLine: number): {
@@ -35,11 +35,11 @@ describe("flattenStructure", () => {
       item({ kind: "function_declaration", name: "hasGraph", startLine: 9 }),
       item({ kind: "function_declaration", name: "createGraphSearchHintHandler", startLine: 21 }),
     ];
-    const out: { name: string; kind: string; line: number }[] = [];
+    const out: FlatDef[] = [];
     flattenStructure(structure as never[], 0, out);
     expect(out).toEqual([
-      { name: "hasGraph", kind: "function_declaration", line: 10 },
-      { name: "createGraphSearchHintHandler", kind: "function_declaration", line: 22 },
+      { name: "hasGraph", kind: "function_declaration", line: 10, startLine: 9, endLine: 10 },
+      { name: "createGraphSearchHintHandler", kind: "function_declaration", line: 22, startLine: 21, endLine: 22 },
     ]);
   });
 
@@ -57,35 +57,65 @@ describe("flattenStructure", () => {
         ],
       }),
     ];
-    const out: { name: string; kind: string; line: number }[] = [];
+    const out: FlatDef[] = [];
     flattenStructure(structure as never[], 0, out);
     expect(out).toEqual([
-      { name: "hasGraph", kind: "function_declaration", line: 10 },
+      { name: "hasGraph", kind: "function_declaration", line: 10, startLine: 9, endLine: 10 },
     ]);
     expect(out.some(d => d.name === "n" || d.name === "m")).toBe(false);
   });
 
-  test("ignores deeply nested items at any depth", () => {
+  test("includes class methods but not their nested arrows", () => {
+    // Class methods have real names and anchor member-call edges
+    // (`this.doThing()`); arrow callbacks inside them keep the param-name
+    // pollution the depth filter exists to prevent.
     const structure = [
       item({
-        kind: "class_declaration",
+        kind: "Class",
         name: "Foo",
         startLine: 1,
         children: [
           item({
-            kind: "method_definition",
+            kind: "Method",
             name: "bar",
             startLine: 3,
             children: [
               item({ kind: "arrow_function", name: "p", startLine: 4 }),
             ],
           }),
+          item({ kind: "Method", name: "baz", startLine: 6 }),
         ],
       }),
     ];
-    const out: { name: string; kind: string; line: number }[] = [];
+    const out: FlatDef[] = [];
     flattenStructure(structure as never[], 0, out);
-    expect(out).toEqual([{ name: "Foo", kind: "class_declaration", line: 2 }]);
+    expect(out).toEqual([
+      { name: "Foo", kind: "Class", line: 2, startLine: 1, endLine: 2 },
+      { name: "bar", kind: "Method", line: 4, startLine: 3, endLine: 4 },
+      { name: "baz", kind: "Method", line: 7, startLine: 6, endLine: 7 },
+    ]);
+    expect(out.some(d => d.name === "p")).toBe(false);
+  });
+
+  test("excludes interface members (bipartite-edges guard)", () => {
+    // Interface members have no bodies to anchor — including them resurrects
+    // the old interface-sourced calls/references bug.
+    const structure = [
+      item({
+        kind: "Interface",
+        name: "Store",
+        startLine: 1,
+        children: [
+          item({ kind: "Method", name: "get", startLine: 3 }),
+        ],
+      }),
+    ];
+    const out: FlatDef[] = [];
+    flattenStructure(structure as never[], 0, out);
+    expect(out).toEqual([
+      { name: "Store", kind: "Interface", line: 2, startLine: 1, endLine: 2 },
+    ]);
+    expect(out.some(d => d.name === "get")).toBe(false);
   });
 });
 
@@ -238,5 +268,54 @@ describe("extractFile import edges (file→file, resolved paths)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("svelteScriptRegions + maskOutsideRegions", () => {
+  test("extracts instance script content with correct offsets", () => {
+    const src = '<script lang="ts">let a = 1;</script>\n<div />\n';
+    const regions = svelteScriptRegions(src);
+    expect(regions.length).toBe(1);
+    expect(src.slice(regions[0].start, regions[0].end)).toBe("let a = 1;");
+  });
+
+  test("extracts both instance and module blocks", () => {
+    const src = '<script context="module">export const M = 1;</script>\n<script lang="ts">let b = 2;</script>\n';
+    const regions = svelteScriptRegions(src);
+    expect(regions.length).toBe(2);
+    expect(src.slice(regions[0].start, regions[0].end)).toBe("export const M = 1;");
+    expect(src.slice(regions[1].start, regions[1].end)).toBe("let b = 2;");
+  });
+
+  test("no script block → empty regions", () => {
+    expect(svelteScriptRegions("<div><p>hi</p></div>\n")).toEqual([]);
+  });
+
+  test("regex fallback: parse throws on mismatched tags, script still found", () => {
+    const src = '<div><span></div></span>\n<script>let c = 3;</script>\n';
+    const regions = svelteScriptRegions(src);
+    expect(regions.length).toBe(1);
+    expect(src.slice(regions[0].start, regions[0].end)).toBe("let c = 3;");
+  });
+
+  test("masking blanks non-script chars but preserves newlines (absolute line numbers)", () => {
+    const src = '<div>\n  <p>x</p>\n</div>\n<script>\nlet d = 4;\n</script>\n<span>y</span>\n';
+    const regions = svelteScriptRegions(src);
+    const masked = maskOutsideRegions(src, regions);
+    // same length — nothing added or removed
+    expect(masked.length).toBe(src.length);
+    // identical newline structure → identical line count
+    expect(masked.split("\n").length).toBe(src.split("\n").length);
+    // script body verbatim
+    expect(masked).toContain("let d = 4;");
+    // markup blanked (no tag text survives outside the script)
+    expect(masked).not.toContain("<p>");
+    expect(masked).not.toContain("<span>");
+    // line 5 (index 4) still holds the script line, unshifted
+    expect(masked.split("\n")[4]).toBe("let d = 4;");
+  });
+
+  test("maskOutsideRegions with zero regions returns empty string", () => {
+    expect(maskOutsideRegions("anything", [])).toBe("");
   });
 });
