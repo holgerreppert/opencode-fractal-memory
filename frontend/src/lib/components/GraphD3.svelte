@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import * as d3 from 'd3';
 
 	const GRAPH_COLORS = [
@@ -20,8 +21,9 @@
 	let labelGroup: any = null;
 	let simulation: any = null;
 	let zoom: any = null;
-	let tooltipEl: HTMLDivElement | undefined = $state(undefined);
-	let nodeMap = new Map<string, any>();
+	type Tip = { x: number; y: number; label: string; type: string; kind: string; file: string; line: number; degree: number; community: string };
+	let tip = $state<Tip | null>(null);
+	let nodeMap = new SvelteMap<string, any>();
 	let nodes: any[] = [];
 	let edges: any[] = [];
 	let ro: ResizeObserver | null = null;
@@ -70,7 +72,7 @@
 		// cap large graphs — keep highest-degree nodes (matches graphology tip: avoid iterating twice, use degreeMap once)
 		let srcNodes = raw.nodes;
 		if (srcNodes.length > 400) {
-			const degTmp = new Map<string, number>();
+			const degTmp = new SvelteMap<string, number>();
 			for (const e of raw.edges) { degTmp.set(e.source,(degTmp.get(e.source)||0)+1); degTmp.set(e.target,(degTmp.get(e.target)||0)+1); }
 			srcNodes = [...raw.nodes].sort((a:any,b:any)=> (degTmp.get(b.id)||0)-(degTmp.get(a.id)||0)).slice(0,400);
 		}
@@ -78,12 +80,12 @@
 		nodes = srcNodes.map((n: any) => ({
 			...n, label: n.label ?? n.id, degree: 0,
 			communityColor: communityColor(n.community),
-			x: w/2 + (Math.random()-0.5)*200, y: h/2 + (Math.random()-0.5)*200,
+			x: w/2 + (Math.random()-0.5)*600, y: h/2 + (Math.random()-0.5)*600,
 		}));
 		nodeMap.clear();
 		nodes.forEach(n => nodeMap.set(n.id, n));
 		edges = raw.edges.filter((e: any) => keepIds.has(e.source) && keepIds.has(e.target)).map((e:any) => ({...e}));
-		const deg = new Map<string,number>();
+		const deg = new SvelteMap<string,number>();
 		for (const e of edges) { deg.set(e.source,(deg.get(e.source)||0)+1); deg.set(e.target,(deg.get(e.target)||0)+1); }
 		for (const n of nodes) n.degree = deg.get(n.id) || 0;
 		render();
@@ -108,6 +110,7 @@
 			.on('click', (event:any,d:any) => { event.stopPropagation(); onSelect?.(d); });
 
 		node.append('circle')
+			.attr('class','main-circle')
 			.attr('r', (d:any) => Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5)))
 			.attr('fill', (d:any) => d.communityColor)
 			.attr('stroke', (d:any) => d3.color(d.communityColor)?.darker(0.5) as any)
@@ -123,18 +126,18 @@
 
 		if (simulation) simulation.stop();
 		const w = containerEl?.clientWidth || 800; const h = containerEl?.clientHeight || 600;
-		const manyBody = d3.forceManyBody().strength((d:any)=> -(20 + Math.min(d.degree||0, 20)*2));
+		const manyBody = d3.forceManyBody().strength((d:any)=> -(40 + Math.min(d.degree||0, 20)*3));
 		// graphology tip: forEach* is fastest, but D3 here — reduce n² force cost for large graphs
-		if (nodes.length > 200) manyBody.distanceMax(200);
+		if (nodes.length > 200) manyBody.distanceMax(300);
 		simulation = d3.forceSimulation(nodes)
 			.force('link', d3.forceLink(edges).id((d:any)=>d.id).distance((d:any)=>{
 				const s = nodeMap.get(d.source.id ?? d.source); const t = nodeMap.get(d.target.id ?? d.target);
 				const sd = s ? Math.sqrt(s.degree||0) : 3; const td = t ? Math.sqrt(t.degree||0) : 3;
-				return (sd+td)*8+60;
+				return (sd+td)*10+110;
 			}).strength((d:any)=> d.confidence==='EXTRACTED'?0.6:0.3))
 			.force('charge', manyBody)
 			.force('center', d3.forceCenter(w/2, h/2))
-			.force('collision', d3.forceCollide().radius((d:any)=> Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5))+8))
+			.force('collision', d3.forceCollide().radius((d:any)=> Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5))+16))
 			.alphaDecay(nodes.length > 200 ? 0.04 : 0.02)
 			.on('tick', () => {
 				link.attr('x1',(d:any)=>d.source.x).attr('y1',(d:any)=>d.source.y).attr('x2',(d:any)=>d.target.x).attr('y2',(d:any)=>d.target.y);
@@ -144,37 +147,70 @@
 	}
 
 	function onHover(event: any, d: any) {
-		if (!tooltipEl) return;
-		tooltipEl.style.display='block';
-		tooltipEl.innerHTML = `<strong>${d.label}</strong><br><span style="color:#888;">${d.type ?? ''}</span>${d.kind?` · <span style="color:#888;">${d.kind}</span>`:''}<br>${d.file?`<span style="color:#666;font-size:11px;">${d.file}${d.line?`:${d.line}`:''}</span>`:''}<br><span style="color:#666;">degree: ${d.degree||0} · community: ${d.community ?? '—'}</span>`;
+		tip = {
+			x: event.clientX + 15,
+			y: event.clientY + 15,
+			label: d.label,
+			type: d.type ?? '',
+			kind: d.kind ?? '',
+			file: d.file ?? '',
+			line: d.line ?? 0,
+			degree: d.degree || 0,
+			community: d.community ?? '—'
+		};
 		d3.select(event.currentTarget).select('.highlight-ring').attr('opacity',0.4);
 	}
 	function onTooltipMove(event: any) {
-		if (!tooltipEl) return;
-		tooltipEl.style.left = (event.clientX+15)+'px'; tooltipEl.style.top = (event.clientY+15)+'px';
+		if (!tip) return;
+		tip = { ...tip, x: event.clientX + 15, y: event.clientY + 15 };
 	}
 	function onLeave() {
-		if (tooltipEl) tooltipEl.style.display='none';
+		tip = null;
 		containerGroup?.selectAll('.highlight-ring').attr('opacity',0);
+	}
+
+	// single source of truth for node/label/link match logic (label or file contains q)
+	type SearchableNode = { label?: string; file?: string; communityColor?: string };
+	function matches(d: SearchableNode, q: string): boolean {
+		const qq = q.toLowerCase();
+		return String(d.label ?? '').toLowerCase().includes(qq) || String(d.file ?? '').toLowerCase().includes(qq);
 	}
 
 	export function highlightSearch(q: string) { applySearch(q); }
 	function applySearch(q: string) {
 		if (!q?.trim()) {
-			nodeGroup?.selectAll('g.node').attr('opacity',1);
-			labelGroup?.selectAll('text').attr('opacity',1);
+			// clear → restore exactly the render() defaults
+			nodeGroup?.selectAll('g.node').attr('opacity', 1);
+			nodeGroup?.selectAll('g.node .main-circle').attr('stroke-width', 1.5);
+			nodeGroup?.selectAll('g.node .highlight-ring')
+				.attr('opacity', 0)
+				.attr('stroke', (d: SearchableNode) => d.communityColor)
+				.attr('stroke-width', 2);
+			labelGroup?.selectAll('text')
+				.attr('opacity', 1)
+				.attr('fill', '#ccc')
+				.attr('font-size', '11px')
+				.attr('font-weight', null);
 			linkGroup?.selectAll('line').attr('stroke-opacity', (d:any)=> (EDGE_OPACITIES as any)[d.confidence] ?? 0.3);
 			return;
 		}
-		const qq = q.toLowerCase();
-		nodeGroup.selectAll('g.node').attr('opacity',(d:any)=> (d.label.toLowerCase().includes(qq) || (d.file && d.file.toLowerCase().includes(qq))) ? 1 : 0.15);
-		labelGroup.selectAll('text').attr('opacity',(d:any)=> (d.label.toLowerCase().includes(qq) || (d.file && d.file.toLowerCase().includes(qq))) ? 1 : 0.1);
+		const isMatch = (d: SearchableNode) => matches(d, q);
+		// matches pop: full opacity, bolder + larger white labels, white highlight ring, thicker stroke
+		nodeGroup.selectAll('g.node').attr('opacity', (d: SearchableNode) => (isMatch(d) ? 1 : 0.15));
+		nodeGroup.selectAll('g.node .main-circle').attr('stroke-width', (d: SearchableNode) => (isMatch(d) ? 2.5 : 1.5));
+		nodeGroup.selectAll('g.node .highlight-ring')
+			.attr('opacity', (d: SearchableNode) => (isMatch(d) ? 0.9 : 0))
+			.attr('stroke', (d: SearchableNode) => (isMatch(d) ? '#ffffff' : d.communityColor))
+			.attr('stroke-width', (d: SearchableNode) => (isMatch(d) ? 2.5 : 2));
+		labelGroup.selectAll('text')
+			.attr('opacity', (d: SearchableNode) => (isMatch(d) ? 1 : 0.1))
+			.attr('fill', (d: SearchableNode) => (isMatch(d) ? '#ffffff' : '#ccc'))
+			.attr('font-size', (d: SearchableNode) => (isMatch(d) ? '13px' : '11px'))
+			.attr('font-weight', (d: SearchableNode) => (isMatch(d) ? 'bold' : null));
 		linkGroup.selectAll('line').attr('stroke-opacity',(d:any)=>{
 			const s=nodeMap.get(d.source.id ?? d.source); const t=nodeMap.get(d.target.id ?? d.target);
 			if(!s||!t) return 0.05;
-			const sm = s.label.toLowerCase().includes(qq) || (s.file && s.file.toLowerCase().includes(qq));
-			const tm = t.label.toLowerCase().includes(qq) || (t.file && t.file.toLowerCase().includes(qq));
-			return (sm||tm) ? ((EDGE_OPACITIES as any)[d.confidence] ?? 0.3) : 0.05;
+			return (isMatch(s)||isMatch(t)) ? ((EDGE_OPACITIES as any)[d.confidence] ?? 0.3) : 0.05;
 		});
 	}
 
@@ -182,7 +218,7 @@
 	$effect(() => { if (data && svg) loadFromData(data); });
 
 	onMount(() => { initSvg(); if (data) loadFromData(data); });
-	onDestroy(() => { ro?.disconnect(); simulation?.stop(); svg?.remove(); if(tooltipEl) tooltipEl.style.display='none'; });
+	onDestroy(() => { ro?.disconnect(); simulation?.stop(); svg?.remove(); });
 
 	export function focusOnNode(id: string) {
 		const d = nodeMap.get(id); if(!d || !svg) return;
@@ -194,4 +230,11 @@
 
 <div bind:this={containerEl} class="w-full h-[560px] rounded-xl overflow-hidden border border-surface-200 bg-[#0a0a0f] relative">
 </div>
-<div bind:this={tooltipEl} class="fixed hidden bg-black/90 text-white text-xs p-2 rounded-lg shadow z-50 pointer-events-none max-w-[300px] border border-white/10"></div>
+{#if tip}
+	<div class="fixed bg-black/90 text-white text-xs p-2 rounded-lg shadow z-50 pointer-events-none max-w-[300px] border border-white/10" style="left:{tip.x}px;top:{tip.y}px;">
+		<strong>{tip.label}</strong><br />
+		<span style="color:#888;">{tip.type}</span>{#if tip.kind}<span style="color:#888;"> · {tip.kind}</span>{/if}<br />
+		{#if tip.file}<span style="color:#666;font-size:11px;">{tip.file}{tip.line ? `:${tip.line}` : ''}</span><br />{/if}
+		<span style="color:#666;">degree: {tip.degree} · community: {tip.community}</span>
+	</div>
+{/if}

@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api/accessapi';
 	import GraphD3 from '$lib/components/GraphD3.svelte';
+	import Modal from '$lib/components/ui/Modal.svelte';
 
 	type Rel = 'callers' | 'callees' | 'call_chain' | 'imports' | 'dependents' | 'explain';
 
@@ -9,6 +10,8 @@
 	let info: Record<string, any> | null = $state(null);
 	let query = $state('');
 	let selected: any = $state(null);
+	let popupOpen = $state(false);
+	let popupHeight = $state(700);
 	let loading = $state(true);
 	let error = $state('');
 	let building = $state(false);
@@ -45,7 +48,10 @@
 		}
 	}
 
-	onMount(loadAll);
+	onMount(() => {
+		popupHeight = Math.round(window.innerHeight * 0.7); // max-h-[70vh] for the node popup
+		loadAll();
+	});
 
 	function shortFile(f?: string): string {
 		if (!f) return '';
@@ -94,6 +100,7 @@
 
 	function selectNode(node: any) {
 		selected = node;
+		popupOpen = node !== null;
 		if (node) loadRelations(node, relTab);
 		else {
 			relRows = [];
@@ -143,7 +150,7 @@
 		<div>
 			<h3 class="h3">Code Graph</h3>
 			<p class="text-sm text-surface-500">
-				D3 force layout. Click a node to explore callers/callees/imports — click a result to jump to it.
+				D3 force layout. Click a node for details — explore callers/callees/imports, then click a result to jump to it.
 			</p>
 		</div>
 		<div class="flex gap-2 items-center flex-wrap">
@@ -188,63 +195,67 @@
 		<div class="card preset-filled-error-500 p-6 text-sm">{error}</div>
 	{:else if data}
 		<GraphD3 bind:this={graphRef} {data} {query} onSelect={(n) => selectNode(n)} />
-		{#if selected}
-			<div class="card preset-filled-surface-100 p-4 space-y-3">
-				<div class="flex justify-between items-center">
-					<span class="font-bold text-sm">{selected.label}</span>
-					<button class="btn btn-sm preset-tonal rounded-full" onclick={() => selectNode(null)}>✕</button>
-				</div>
-				<div class="flex gap-2 text-xs flex-wrap">
-					<span class="badge preset-tonal">{selected.type}</span>
-					<span class="badge preset-tonal">{selected.kind ?? '—'}</span>
-					<span class="badge preset-tonal">{selected.community ?? '—'}</span>
-				</div>
-				{#if selected.file}
-					<div class="text-xs font-mono text-surface-500">
-						{selected.file}{selected.line ? `:${selected.line}` : ''}
+		<Modal
+			bind:open={popupOpen}
+			title={selected?.label ?? 'Node details'}
+			width={512}
+			height={popupHeight}
+			onClose={() => selectNode(null)}
+		>
+			{#if selected}
+				<div class="space-y-3">
+					<div class="flex gap-2 text-xs flex-wrap">
+						<span class="badge preset-tonal">{selected.type}</span>
+						<span class="badge preset-tonal">{selected.kind ?? '—'}</span>
+						<span class="badge preset-tonal">{selected.community ?? '—'}</span>
 					</div>
-				{/if}
-				<div class="text-xs text-surface-500">degree {selected.degree ?? 0}</div>
+					{#if selected.file}
+						<div class="text-xs font-mono text-surface-500">
+							{selected.file}{selected.line ? `:${selected.line}` : ''}
+						</div>
+					{/if}
+					<div class="text-xs text-surface-500">degree {selected.degree ?? 0}</div>
 
-				<div class="flex gap-1 flex-wrap pt-1">
-					{#each REL_TABS as tab (tab.id)}
-						<button
-							class="chip {relTab === tab.id ? 'preset-filled-primary-500' : 'preset-tonal'}"
-							onclick={() => setTab(tab.id)}
-						>
-							{tab.label}
-						</button>
-					{/each}
-				</div>
-
-				{#if relLoading}
-					<div class="text-xs text-surface-500 animate-pulse">Loading {relTab}…</div>
-				{:else if relError}
-					<div class="text-xs text-error-500">{relError}</div>
-				{:else if relRows.length === 0}
-					<div class="text-xs text-surface-500">No {relTab} found.</div>
-				{:else}
-					<ul class="divide-y divide-surface-200 max-h-[260px] overflow-y-auto rounded-xl">
-						{#each relRows as row, i (`${row.id ?? row.label}-${i}`)}
-							<li>
-								<button
-									class="w-full text-left px-2 py-1.5 hover:bg-surface-200/60 flex items-center gap-2 text-xs"
-									onclick={() => jump(row)}
-								>
-									<span class="badge preset-tonal text-[10px]">{row.kind ?? row.relation ?? 'file'}</span>
-									<span class="font-medium truncate">{row.label ?? row.name}</span>
-									{#if row.depth != null}
-										<span class="text-surface-400 shrink-0">d{row.depth}</span>
-									{/if}
-									<span class="ml-auto font-mono text-surface-500 truncate shrink">
-										{shortFile(row.file)}{row.line ? `:${row.line}` : ''}
-									</span>
-								</button>
-							</li>
+					<div class="flex gap-1 flex-wrap pt-1">
+						{#each REL_TABS as tab (tab.id)}
+							<button
+								class="chip {relTab === tab.id ? 'preset-filled-primary-500' : 'preset-tonal'}"
+								onclick={() => setTab(tab.id)}
+							>
+								{tab.label}
+							</button>
 						{/each}
-					</ul>
-				{/if}
-			</div>
-		{/if}
+					</div>
+
+					{#if relLoading}
+						<div class="text-xs text-surface-500 animate-pulse">Loading {relTab}…</div>
+					{:else if relError}
+						<div class="text-xs text-error-500">{relError}</div>
+					{:else if relRows.length === 0}
+						<div class="text-xs text-surface-500">No {relTab} found.</div>
+					{:else}
+						<ul class="divide-y divide-surface-200 max-h-[260px] overflow-y-auto rounded-xl">
+							{#each relRows as row, i (`${row.id ?? row.label}-${i}`)}
+								<li>
+									<button
+										class="w-full text-left px-2 py-1.5 hover:bg-surface-200/60 flex items-center gap-2 text-xs"
+										onclick={() => jump(row)}
+									>
+										<span class="badge preset-tonal text-[10px]">{row.kind ?? row.relation ?? 'file'}</span>
+										<span class="font-medium truncate">{row.label ?? row.name}</span>
+										{#if row.depth != null}
+											<span class="text-surface-400 shrink-0">d{row.depth}</span>
+										{/if}
+										<span class="ml-auto font-mono text-surface-500 truncate shrink">
+											{shortFile(row.file)}{row.line ? `:${row.line}` : ''}
+										</span>
+									</button>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</div>
+			{/if}
+		</Modal>
 	{/if}
 </div>
