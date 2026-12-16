@@ -7,7 +7,7 @@ import { drainPendingExtractions, ollamaExtract, warmupExtractionModel } from ".
 import { getSessionCache, recordSessionCache } from "../../application/command-compression/hook-support";
 import { cleanupMiddleTermCaptures } from "../state";
 import { ensureBackgroundGraph } from "../../application/graph/build";
-import { replaySessionQueries, formatReplayResult, persistBestStrategy, sweepNodeRatings, adaptBeta } from "../../application/dream-rsi";
+import { replaySessionQueries, formatReplayResult, persistBestStrategy, sweepNodeRatings, adaptBeta, recordSweepOnPersist } from "../../application/dream-rsi";
 import type { SessionApi } from "../session-api";
 import type { PluginHooks } from "./types";
 
@@ -117,6 +117,7 @@ export function createEventHandler(
           memLog("info", "dream-rsi", `Sweep: ${sweepResult.promoted} promoted, ${sweepResult.demoted} demoted, ${sweepResult.superseded} superseded`);
           tasks.push(`sweep(${sweepResult.promoted}↑${sweepResult.demoted}↓${sweepResult.superseded}×)`);
         }
+        await recordSweepOnPersist(store, sweepResult);
       } catch (err) {
         memLog("error", "dream-rsi", "Sweep failed", { error: String(err) });
       }

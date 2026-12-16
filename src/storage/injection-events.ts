@@ -268,6 +268,47 @@ export function querySessionMetrics(
   };
 }
 
+export interface InjectionFeedbackStat {
+  strategy: string;
+  count: number;
+  upvotes: number;
+  downvotes: number;
+  avgEffectiveness: number;
+}
+
+/** Real injection-feedback stats grouped by rerank_strategy. Rows with a
+ *  NULL rerank_strategy (the pre-rerank-era majority) are grouped as
+ *  "(unrecorded)" rather than dropped — the panel should show their size. */
+export function queryInjectionFeedbackByStrategy(db: Database): InjectionFeedbackStat[] {
+  try {
+    const rows = db.query(
+      `SELECT COALESCE(rerank_strategy, '(unrecorded)') AS strategy,
+              COUNT(*) AS count,
+              COALESCE(SUM(injection_upvotes), 0) AS upvotes,
+              COALESCE(SUM(injection_downvotes), 0) AS downvotes,
+              COALESCE(AVG(effectiveness_score), 0) AS avg_effectiveness
+       FROM injection_metrics
+       GROUP BY COALESCE(rerank_strategy, '(unrecorded)')
+       ORDER BY count DESC`
+    ).all() as Array<{
+      strategy: string;
+      count: number;
+      upvotes: number | null;
+      downvotes: number | null;
+      avg_effectiveness: number | null;
+    }>;
+    return rows.map(r => ({
+      strategy: r.strategy,
+      count: r.count,
+      upvotes: r.upvotes ?? 0,
+      downvotes: r.downvotes ?? 0,
+      avgEffectiveness: Math.round((r.avg_effectiveness ?? 0) * 1000) / 1000,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function insertIntentLine(
   db: Database,
   sessionId: string,

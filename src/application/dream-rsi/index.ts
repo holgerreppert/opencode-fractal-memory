@@ -10,8 +10,8 @@
  * making the next session's retrieval better than the last.
  */
 
-export { replaySessionQueries, formatReplayResult, persistBestStrategy, getActiveRerankMode, adaptBeta, selectStrategies, recordHistoryOnPersist, getDreamRsiDashboard } from "./replay-evaluator";
-export type { ReplayResult, ReplayStrategy, StrategyScore, ReplayConfig, StrategySwitch, QualityTrendPoint, BetaAdaptation, DreamRsiDashboardData } from "./replay-evaluator";
+export { replaySessionQueries, formatReplayResult, persistBestStrategy, getActiveRerankMode, adaptBeta, selectStrategies, recordHistoryOnPersist, recordSweepOnPersist, getDreamRsiDashboard } from "./replay-evaluator";
+export type { ReplayResult, ReplayStrategy, StrategyScore, ReplayConfig, StrategySwitch, QualityTrendPoint, BetaAdaptation, RunEvent, StrategyBreakdown, DreamRsiDashboardData } from "./replay-evaluator";
 
 export { sweepNodeRatings } from "./node-sweep";
 export type { SweepResult } from "./node-sweep";

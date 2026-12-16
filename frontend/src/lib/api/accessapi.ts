@@ -35,7 +35,27 @@ export const api = {
 	configSave: (data: Record<string, any>) => fetchJson<{ success: boolean }>(`/api/config`, { method: 'PUT', body: JSON.stringify(data) }),
 	dreamRsi: () => fetchJson<{
 		activeStrategy: { strategyId: string; score: number; scoreHistory: number[]; queriesReplayed: number; sessionsReplayed: number; updatedAt: number } | null;
-		history: { switches: Array<{ timestamp: number; from: string; to: string; scoreBefore?: number; scoreAfter: number }>; trends: Array<{ timestamp: number; strategyId: string; score: number; queriesReplayed: number; sessionsReplayed: number }>; adaptations: Array<{ timestamp: number; field: string; oldValue: number; newValue: number; reason: string }> };
-		injectionStats: Array<{ strategy: string; count: number; avgEffectiveness: number; avgUpvotes: number; avgDownvotes: number }>;
+		history: {
+			switches: Array<{ timestamp: number; from: string; to: string; scoreBefore?: number; scoreAfter: number }>;
+			trends: Array<{ timestamp: number; strategyId: string; score: number; queriesReplayed: number; sessionsReplayed: number }>;
+			adaptations: Array<{ timestamp: number; field: string; oldValue: number; newValue: number; reason: string }>;
+			runs: Array<{
+				timestamp: number;
+				kind: 'replay' | 'sweep';
+				outcome?: 'completed' | 'converged' | 'reverted';
+				bestStrategyId?: string;
+				score?: number;
+				previousScore?: number;
+				revision?: number;
+				queriesReplayed?: number;
+				sessionsReplayed?: number;
+				strategies?: Array<{ strategyId: string; strategyLabel: string; avgScore: number; qualityScore: number; costPenalty: number; parallelismBonus: number; queriesTested: number; totalOverlap: number }>;
+				promoted?: number;
+				demoted?: number;
+				superseded?: number;
+			}>;
+		};
+		injectionStats: Array<{ strategy: string; count: number; upvotes: number; downvotes: number; avgEffectiveness: number }>;
+		config: { enabled: boolean; replayQueries: number; sweepThreshold: number; switchMargin: number; applyToInjection: boolean; explorationRate: number };
 	}>(`/api/dream-rsi`),
 } as const;

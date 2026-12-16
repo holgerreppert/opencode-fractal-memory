@@ -23,6 +23,10 @@ export interface InjectionStore {
     injectionUpvotes: number; injectionDownvotes: number;
     taskOutcome: string | null;
   }>>;
+  getInjectionFeedbackByStrategy(): Promise<Array<{
+    strategy: string; count: number; upvotes: number; downvotes: number;
+    avgEffectiveness: number;
+  }>>;
   getPendingInjections(): Promise<Array<{ id: number; nodeId: string; scope: string; source: string; createdAt: string }>>;
   logIntentLine(sessionId: string, data: { turn: number; userMsgHash: string | null; rawText: string; source?: string; messageId?: string | null; partId?: string | null }): Promise<void>;
   getIntentLines(sessionId: string, limit?: number): Promise<Array<{

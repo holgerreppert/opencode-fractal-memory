@@ -5,6 +5,7 @@ import {
   markInjectionProcessed as markProcessed,
   finalizeInjection as finalizeInjectionRow,
   insertInjectionFeedback, queryInjectionMetrics,
+  queryInjectionFeedbackByStrategy,
   bumpInjectionVerdict,
   updateMemoryToolCall,
   insertIntentLine as insertIntentLineRow,
@@ -89,6 +90,14 @@ export class SqliteInjectionStore implements InjectionStore {
   }>> {
     const db = await this.provider.getDb();
     return queryInjectionMetrics(db, limit);
+  }
+
+  async getInjectionFeedbackByStrategy(): Promise<Array<{
+    strategy: string; count: number; upvotes: number; downvotes: number;
+    avgEffectiveness: number;
+  }>> {
+    const db = await this.provider.getDb();
+    return queryInjectionFeedbackByStrategy(db);
   }
 
   async injectNode(nodeId: string, scope: string): Promise<void> {

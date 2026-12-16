@@ -54,6 +54,9 @@ export interface ReplayResult {
   sessionsReplayed: number;
   revision?: number;
   previousScore?: number;
+  /** How the revision loop ended: completed maxRevisions, converged on a
+   *  score, or reverted because a revision scored below the previous one. */
+  outcome?: "completed" | "converged" | "reverted";
 }
 
 export interface ReplayConfig {
@@ -342,6 +345,7 @@ export async function replaySessionQueries(
       queriesReplayed: queries.length,
       sessionsReplayed: uniqueSessionIds.size,
       revision,
+      outcome: "completed",
       ...(previousScore !== undefined ? { previousScore } : {}),
     };
 
@@ -351,12 +355,13 @@ export async function replaySessionQueries(
       const bestScore = scores[0]!.avgScore;
       if (previousScore !== undefined && bestScore < previousScore) {
         memLog("info", "dream-rsi", `Revision ${revision}: score ${bestScore.toFixed(3)} < previous ${previousScore.toFixed(3)}, reverting`);
-        bestResult = { ...bestResult, revision: revision - 1 };
+        bestResult = { ...bestResult, revision: revision - 1, outcome: "reverted" };
         break;
       }
       bestResult = candidate;
       if (bestScore === previousScore) {
         memLog("info", "dream-rsi", `Revision ${revision}: score converged at ${bestScore.toFixed(3)}`);
+        bestResult = { ...bestResult, outcome: "converged" };
         break;
       }
       previousScore = bestScore;
@@ -533,6 +538,30 @@ export interface BetaAdaptation {
   reason: string;
 }
 
+/** Per-strategy breakdown of one replay run — StrategyScore without the
+ *  per-query `details` array (which would bloat history metadata). */
+export type StrategyBreakdown = Omit<StrategyScore, "details">;
+
+/** One entry in the Dream-RSI activity feed: a replay run (with full
+ *  per-strategy breakdown + revision outcome) or a node sweep. */
+export interface RunEvent {
+  timestamp: number;
+  kind: "replay" | "sweep";
+  // replay-only fields
+  outcome?: "completed" | "converged" | "reverted";
+  bestStrategyId?: string;
+  score?: number;
+  previousScore?: number;
+  revision?: number;
+  queriesReplayed?: number;
+  sessionsReplayed?: number;
+  strategies?: StrategyBreakdown[];
+  // sweep-only fields
+  promoted?: number;
+  demoted?: number;
+  superseded?: number;
+}
+
 const HISTORY_NODE_LABEL = "dream-rsi:strategy-history";
 const MAX_HISTORY_ENTRIES = 50;
 
@@ -540,8 +569,9 @@ async function appendStrategyHistory(
   store: MemoryStore,
   entry: {
     switch?: StrategySwitch;
-    trend: QualityTrendPoint;
+    trend?: QualityTrendPoint;
     adaptation?: BetaAdaptation;
+    run?: RunEvent;
   },
 ): Promise<void> {
   try {
@@ -550,27 +580,30 @@ async function appendStrategyHistory(
     const switches = (meta.switches as StrategySwitch[]) ?? [];
     const trends = (meta.trends as QualityTrendPoint[]) ?? [];
     const adaptations = (meta.adaptations as BetaAdaptation[]) ?? [];
+    const runs = (meta.runs as RunEvent[]) ?? [];
 
     if (entry.switch) switches.push(entry.switch);
-    trends.push(entry.trend);
+    if (entry.trend) trends.push(entry.trend);
     if (entry.adaptation) adaptations.push(entry.adaptation);
+    if (entry.run) runs.push(entry.run);
 
     const trimmedSwitches = switches.slice(-MAX_HISTORY_ENTRIES);
     const trimmedTrends = trends.slice(-MAX_HISTORY_ENTRIES);
     const trimmedAdaptations = adaptations.slice(-MAX_HISTORY_ENTRIES);
+    const trimmedRuns = runs.slice(-MAX_HISTORY_ENTRIES);
 
-    const content = `## Dream-RSI Strategy History\n\nLast ${trimmedTrends.length} quality trend points, ${trimmedSwitches.length} strategy switches, ${trimmedAdaptations.length} beta adaptations.`;
+    const content = `## Dream-RSI Strategy History\n\nLast ${trimmedTrends.length} quality trend points, ${trimmedRuns.length} run events, ${trimmedSwitches.length} strategy switches, ${trimmedAdaptations.length} beta adaptations.`;
+
+    const metadata = {
+      switches: trimmedSwitches,
+      trends: trimmedTrends,
+      adaptations: trimmedAdaptations,
+      runs: trimmedRuns,
+      updatedAt: Date.now(),
+    };
 
     if (node) {
-      await store.updateNode(node.id, {
-        content,
-        metadata: {
-          switches: trimmedSwitches,
-          trends: trimmedTrends,
-          adaptations: trimmedAdaptations,
-          updatedAt: Date.now(),
-        },
-      });
+      await store.updateNode(node.id, { content, metadata });
     } else {
       await store.createNode({
         scope: "project",
@@ -581,12 +614,7 @@ async function appendStrategyHistory(
         type: "fact",
         source: "auto_extract",
         tags: ["dream-rsi", "history"],
-        metadata: {
-          switches: trimmedSwitches,
-          trends: trimmedTrends,
-          adaptations: trimmedAdaptations,
-          updatedAt: Date.now(),
-        },
+        metadata,
       });
     }
   } catch (err) {
@@ -609,19 +637,51 @@ export async function recordHistoryOnPersist(
     ? { timestamp: Date.now(), from: previousStrategyId, to: result.bestStrategyId, scoreBefore: previousScore, scoreAfter: winning.avgScore }
     : undefined;
 
-  const entry: { trend: QualityTrendPoint; switch?: StrategySwitch; adaptation?: BetaAdaptation } = {
+  const timestamp = Date.now();
+  const entry: { trend: QualityTrendPoint; switch?: StrategySwitch; adaptation?: BetaAdaptation; run: RunEvent } = {
     trend: {
-      timestamp: Date.now(),
+      timestamp,
       strategyId: result.bestStrategyId,
       score: winning.avgScore,
       queriesReplayed: result.queriesReplayed,
       sessionsReplayed: result.sessionsReplayed,
+    },
+    run: {
+      timestamp,
+      kind: "replay",
+      outcome: result.outcome ?? "completed",
+      bestStrategyId: result.bestStrategyId,
+      score: winning.avgScore,
+      ...(previousScore !== undefined ? { previousScore } : {}),
+      ...(result.revision !== undefined ? { revision: result.revision } : {}),
+      queriesReplayed: result.queriesReplayed,
+      sessionsReplayed: result.sessionsReplayed,
+      strategies: result.strategies.map(({ details: _details, ...rest }) => rest),
     },
   };
   if (sw) entry.switch = sw;
   if (betaAdaptation) entry.adaptation = betaAdaptation;
 
   await appendStrategyHistory(store, entry);
+}
+
+/** Record a node-sweep round in the strategy-history activity feed.
+ *  No-op sweeps (nothing promoted/demoted/superseded) are not recorded —
+ *  they would flood the timeline with noise every idle round. */
+export async function recordSweepOnPersist(
+  store: MemoryStore,
+  sweep: { promoted: number; demoted: number; superseded: number },
+): Promise<void> {
+  if (sweep.promoted === 0 && sweep.demoted === 0 && sweep.superseded === 0) return;
+  await appendStrategyHistory(store, {
+    run: {
+      timestamp: Date.now(),
+      kind: "sweep",
+      promoted: sweep.promoted,
+      demoted: sweep.demoted,
+      superseded: sweep.superseded,
+    },
+  });
 }
 
 export interface DreamRsiDashboardData {
@@ -637,13 +697,14 @@ export interface DreamRsiDashboardData {
     switches: StrategySwitch[];
     trends: QualityTrendPoint[];
     adaptations: BetaAdaptation[];
+    runs: RunEvent[];
   };
   injectionStats: {
     strategy: string;
     count: number;
+    upvotes: number;
+    downvotes: number;
     avgEffectiveness: number;
-    avgUpvotes: number;
-    avgDownvotes: number;
   }[];
 }
 
@@ -662,7 +723,7 @@ export async function getDreamRsiDashboard(store: MemoryStore): Promise<DreamRsi
     };
   } catch { /* no active strategy yet */ }
 
-  let history: DreamRsiDashboardData["history"] = { switches: [], trends: [], adaptations: [] };
+  let history: DreamRsiDashboardData["history"] = { switches: [], trends: [], adaptations: [], runs: [] };
   try {
     const node = await store.getNodeByLabel("project", HISTORY_NODE_LABEL);
     const meta = (node.metadata as Record<string, unknown> | null) ?? {};
@@ -670,29 +731,16 @@ export async function getDreamRsiDashboard(store: MemoryStore): Promise<DreamRsi
       switches: (meta.switches as StrategySwitch[]) ?? [],
       trends: (meta.trends as QualityTrendPoint[]) ?? [],
       adaptations: (meta.adaptations as BetaAdaptation[]) ?? [],
+      runs: (meta.runs as RunEvent[]) ?? [],
     };
   } catch { /* no history yet */ }
 
   let injectionStats: DreamRsiDashboardData["injectionStats"] = [];
   try {
-    const node = await store.getNodeByLabel("project", HISTORY_NODE_LABEL).catch(() => null);
-    const meta = (node?.metadata as Record<string, unknown> | null) ?? {};
-    const trends = (meta.trends as QualityTrendPoint[]) ?? [];
-    const strategyCounts = new Map<string, { count: number; scoreSum: number }>();
-    for (const t of trends) {
-      const existing = strategyCounts.get(t.strategyId) ?? { count: 0, scoreSum: 0 };
-      existing.count++;
-      existing.scoreSum += t.score;
-      strategyCounts.set(t.strategyId, existing);
-    }
-    injectionStats = [...strategyCounts.entries()].map(([strategy, data]) => ({
-      strategy,
-      count: data.count,
-      avgEffectiveness: data.count > 0 ? data.scoreSum / data.count : 0,
-      avgUpvotes: 0,
-      avgDownvotes: 0,
-    }));
-  } catch { /* no stats yet */ }
+    // Real feedback: grouped injection_metrics by rerank_strategy
+    // (upvotes/downvotes are column sums, avgEffectiveness is AVG(score)).
+    injectionStats = await store.getInjectionFeedbackByStrategy();
+  } catch { /* store without feedback stats yet */ }
 
   return { activeStrategy, history, injectionStats };
 }

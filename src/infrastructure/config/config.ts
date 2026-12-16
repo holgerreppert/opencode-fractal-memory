@@ -737,7 +737,7 @@ const ContextCompressionSchema = z.object({
   notificationMode: z.enum(["off", "chat", "toast"]).default("chat"),
 });
 
-const DreamRsiSchema = z.object({
+export const DreamRsiSchema = z.object({
   enabled: z.boolean().default(true),
   replayQueries: z.number().positive().int().default(200),
   sweepThreshold: z.number().min(0).max(1).default(0.3),

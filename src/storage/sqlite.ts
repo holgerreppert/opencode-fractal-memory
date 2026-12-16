@@ -570,6 +570,13 @@ class SqliteMemoryStore implements MemoryStore {
     return this.injectionStore.getInjectionMetrics(limit);
   }
 
+  async getInjectionFeedbackByStrategy(): Promise<Array<{
+    strategy: string; count: number; upvotes: number; downvotes: number;
+    avgEffectiveness: number;
+  }>> {
+    return this.injectionStore.getInjectionFeedbackByStrategy();
+  }
+
   async injectNode(nodeId: string, scope: string): Promise<void> {
     return this.injectionStore.injectNode(nodeId, scope);
   }

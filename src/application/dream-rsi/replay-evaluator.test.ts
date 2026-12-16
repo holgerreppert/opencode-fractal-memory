@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { replaySessionQueries, formatReplayResult, persistBestStrategy, getActiveRerankMode, adaptBeta, selectStrategies } from "./replay-evaluator";
+import { replaySessionQueries, formatReplayResult, persistBestStrategy, getActiveRerankMode, adaptBeta, selectStrategies, recordHistoryOnPersist, recordSweepOnPersist, getDreamRsiDashboard } from "./replay-evaluator";
 import type { MemoryStore } from "../../storage/sqlite";
 import type { MemoryNode } from "../../domain/ports/MemoryStore";
 
@@ -409,6 +409,7 @@ describe("revision loop", () => {
     } as unknown as MemoryStore;
     const result = await replaySessionQueries(storeWithPrevScore, embed, "s1", { maxRevisions: 2 });
     expect(result.revision).toBeLessThanOrEqual(1);
+    expect(result.outcome).toBe("reverted");
   });
 
   test("defaults maxRevisions to 2", async () => {
@@ -572,5 +573,144 @@ describe("sessionsReplayed", () => {
     ) as unknown as MemoryStore;
     const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
     expect(result.sessionsReplayed).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("run event persistence", () => {
+  function makeHistoryFixture(existingMeta: Record<string, unknown> | null) {
+    const created: Array<{ label?: string; metadata?: Record<string, unknown> }> = [];
+    const updates: Array<{ metadata?: Record<string, unknown> }> = [];
+    const store = {
+      getNodeByLabel: async (_scope: string, label: string) => {
+        if (label === "dream-rsi:strategy-history" && existingMeta) {
+          return { id: "node-history", metadata: existingMeta };
+        }
+        return null;
+      },
+      createNode: async (input: { label?: string; metadata?: Record<string, unknown> }) => {
+        created.push(input);
+        return { id: "created" } as MemoryNode;
+      },
+      updateNode: async (_id: string, patch: { metadata?: Record<string, unknown> }) => {
+        updates.push(patch);
+      },
+    } as unknown as MemoryStore;
+    return { store, created, updates };
+  }
+
+  test("recordHistoryOnPersist appends a replay run event with the full strategy breakdown", async () => {
+    const { store, created } = makeHistoryFixture(null);
+    await recordHistoryOnPersist(store, "keyword", 0.7, {
+      bestStrategyId: "drilldown",
+      strategies: [
+        { strategyId: "drilldown", strategyLabel: "drilldown", avgScore: 0.8, qualityScore: 0.8, costPenalty: 0, parallelismBonus: 0, queriesTested: 5, totalOverlap: 8, details: [{ query: "q", score: 1, overlapCount: 1, retrievedCount: 3 }] },
+        { strategyId: "keyword", strategyLabel: "keyword", avgScore: 0.7, qualityScore: 0.7, costPenalty: 0, parallelismBonus: 0, queriesTested: 5, totalOverlap: 8, details: [] },
+      ],
+      queriesReplayed: 5,
+      sessionsReplayed: 1,
+      revision: 1,
+      outcome: "reverted",
+    });
+    expect(created).toHaveLength(1);
+    const meta = created[0]!.metadata!;
+    const runs = meta.runs as Array<Record<string, unknown>>;
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.kind).toBe("replay");
+    expect(runs[0]!.outcome).toBe("reverted");
+    expect(runs[0]!.bestStrategyId).toBe("drilldown");
+    expect(runs[0]!.score).toBe(0.8);
+    expect(runs[0]!.previousScore).toBe(0.7);
+    expect(runs[0]!.revision).toBe(1);
+    const strategies = runs[0]!.strategies as Array<Record<string, unknown>>;
+    expect(strategies).toHaveLength(2);
+    expect(strategies[0]!.strategyId).toBe("drilldown");
+    // Per-query details must be stripped — they would bloat metadata.
+    expect(strategies[0]!.details).toBeUndefined();
+    // The switch (keyword → drilldown) rides along in the same append.
+    expect((meta.switches as unknown[])).toHaveLength(1);
+    expect((meta.trends as unknown[])).toHaveLength(1);
+  });
+
+  test("recordHistoryOnPersist keeps prior runs and trims to 50", async () => {
+    const priorRuns = Array.from({ length: 50 }, (_, i) => ({ timestamp: i, kind: "replay" }));
+    const { store, updates } = makeHistoryFixture({ runs: priorRuns });
+    await recordHistoryOnPersist(store, undefined, undefined, {
+      bestStrategyId: "keyword",
+      strategies: [{ strategyId: "keyword", strategyLabel: "keyword", avgScore: 0.5, qualityScore: 0.5, costPenalty: 0, parallelismBonus: 0, queriesTested: 1, totalOverlap: 1, details: [] }],
+      queriesReplayed: 1,
+      sessionsReplayed: 1,
+    });
+    expect(updates).toHaveLength(1);
+    const runs = updates[0]!.metadata!.runs as unknown[];
+    expect(runs).toHaveLength(50);
+  });
+
+  test("recordSweepOnPersist records sweep events with counts", async () => {
+    const { store, created } = makeHistoryFixture(null);
+    await recordSweepOnPersist(store, { promoted: 3, demoted: 1, superseded: 2 });
+    expect(created).toHaveLength(1);
+    const runs = created[0]!.metadata!.runs as Array<Record<string, unknown>>;
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.kind).toBe("sweep");
+    expect(runs[0]!.promoted).toBe(3);
+    expect(runs[0]!.demoted).toBe(1);
+    expect(runs[0]!.superseded).toBe(2);
+  });
+
+  test("recordSweepOnPersist skips no-op sweeps", async () => {
+    const { store, created, updates } = makeHistoryFixture(null);
+    await recordSweepOnPersist(store, { promoted: 0, demoted: 0, superseded: 0 });
+    expect(created).toHaveLength(0);
+    expect(updates).toHaveLength(0);
+  });
+});
+
+describe("getDreamRsiDashboard", () => {
+  const historyMeta = {
+    switches: [],
+    trends: [{ timestamp: 1, strategyId: "drilldown", score: 0.789, queriesReplayed: 10, sessionsReplayed: 2 }],
+    adaptations: [],
+    runs: [
+      { timestamp: 2, kind: "replay", outcome: "reverted", bestStrategyId: "drilldown", score: 0.789, previousScore: 0.79, revision: 1, queriesReplayed: 10, sessionsReplayed: 2, strategies: [{ strategyId: "drilldown", avgScore: 0.789 }] },
+      { timestamp: 1, kind: "sweep", promoted: 1, demoted: 0, superseded: 0 },
+    ],
+  };
+
+  test("returns run events and real injection feedback stats", async () => {
+    const store = {
+      getNodeByLabel: async (_scope: string, label: string) => {
+        if (label === "dream-rsi:active-strategy") {
+          return { metadata: { strategyId: "drilldown", score: 0.789, scoreHistory: [0.789], queriesReplayed: 10, sessionsReplayed: 2, updatedAt: 42 } };
+        }
+        if (label === "dream-rsi:strategy-history") return { metadata: historyMeta };
+        return null;
+      },
+      getInjectionFeedbackByStrategy: async () => [
+        { strategy: "drilldown", count: 676, upvotes: 316, downvotes: 780, avgEffectiveness: 0.4 },
+        { strategy: "(unrecorded)", count: 12303, upvotes: 9, downvotes: 24, avgEffectiveness: 0 },
+      ],
+    } as unknown as MemoryStore;
+    const data = await getDreamRsiDashboard(store);
+    expect(data.activeStrategy?.strategyId).toBe("drilldown");
+    expect(data.history.runs).toHaveLength(2);
+    expect(data.history.runs[0]!.kind).toBe("replay");
+    expect(data.history.runs[0]!.outcome).toBe("reverted");
+    expect(data.history.runs[1]!.kind).toBe("sweep");
+    expect(data.injectionStats).toHaveLength(2);
+    expect(data.injectionStats[0]!.upvotes).toBe(316);
+    expect(data.injectionStats[1]!.strategy).toBe("(unrecorded)");
+  });
+
+  test("degrades gracefully when the store has no feedback stats", async () => {
+    const store = {
+      getNodeByLabel: async (_scope: string, label: string) => {
+        if (label === "dream-rsi:strategy-history") return { metadata: historyMeta };
+        throw new Error("not found");
+      },
+    } as unknown as MemoryStore;
+    const data = await getDreamRsiDashboard(store);
+    expect(data.activeStrategy).toBeNull();
+    expect(data.history.runs).toHaveLength(2);
+    expect(data.injectionStats).toEqual([]);
   });
 });
