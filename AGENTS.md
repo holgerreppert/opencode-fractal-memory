@@ -51,6 +51,37 @@ Plugin providing infinite context memory for OpenCode via SQLite, embeddings, an
 | `src/management/` | Dashboard server: `routes.ts`, `helpers.ts`, `management-standalone.ts` |
 | `frontend/build/` | Dashboard UI (SvelteKit static build, served by management-standalone) |
 
+## Agent Tools (quick reference)
+
+Tool text propagates through ONE path: `src/tools/tool-instructions.ts` (`TOOL_INSTRUCTIONS` — single source for every registered tool's `description` + arg `.describe()`) → `createToolMap` (`src/plugin/tools.ts`) → the model's tool list. Never inline instruction text in a tool definition — edit the tool's `TOOL_INSTRUCTIONS` section instead.
+
+| Tool | Reach for it when |
+|---|---|
+| `memory` (+ aliases `memory_search`/`memory_fetch`/`memory_get`/`memory_set`) | ANY node CRUD — **search first, before every edit/bash**; `drilldown` for full context after a hit; never bash+sqlite3 |
+| `project_hub` | navigating/writing the project hub tree (see below) |
+| `learn` | `verify`/`rate` a node after storing it, `reflect` to distill a lesson, `stats`/`injection_stats` for feedback |
+| `context` | **before 3+ step tasks**: `mode=check` pressure first; `compress` when >60% full; `inject`/`recall`/`middle_term` to load context |
+| `archivecontext` | prune the live conversation (ARCHIVE default — recoverable; `delete=true` is irreversible) |
+| `expand` | retrieve a stashed tool output via its `[Original stashed — cat <path>]` ref |
+| `memory_session_messages` | find the biggest messages worth compressing / search past tool outputs by content |
+| `journal` | persistent dev journal (`write`/`read`/`search`) |
+| `graph` | code relationships before/after edits — see Graph Tool Usage below |
+| `skeletonize` | structure map BEFORE reading any file >200 lines |
+| `refactor` | blast radius first (`mode=impact`, read-only); `apply` is dry-run by default |
+| `mcp_memory` / `mcp_graph` | the MCP server's equivalents (same stores, own instruction text) |
+
+## Project hub — how it works
+
+The hub is a **positioned tree** of memory nodes, not a flat list: **L0** = `fact:opencode-fractal-memory-hub` (one per project — its children index the L1 branches), **L1** = `arch:*`/`convention:*` topic branches (storage, ranking, code graph, hooks, mgmt app, …), **L2** = leaves (`lesson:`/`fix:`/`decision:`/`knowledge:`).
+
+- **Read**: `project_hub(mode="network")` for the live tree shape; `project_hub(mode="drilldown", label=…)` or `memory(mode="drilldown", label=…)` to walk root → leaf. Start from the hub label above when you don't know where a topic lives.
+- **Write**: `project_hub(mode="set", parent_ids=…)` — **position is CENTRAL: search + network FIRST, pick the right parent, then set**; a wrong position (or a label missing the hub network) means the node will never be found from the top. `set` enforces `summary` + `keywords` (BM25 ×2) and auto-links `parent_ids → hub`.
+- Labels are stored bare — never prepend `project:`/`global:`; scope is the separate `scope` arg.
+
+## Side findings — unrelated problems go to memory
+
+Unrelated problems you notice **while** doing a task (a bug elsewhere, stale docs, a broken test in another module) are saved to memory, not followed mid-task: write a short follow-up node — `memory(mode="set", type="task", …)` for a TODO or `learn(mode="reflect")` for a lesson — with a concrete label and file/fn pointers as tags, then **finish the current task** and leave pickup to a later session (a `task:*` node with TTL is the standing pattern). Dropped observations are lost forever; a node costs seconds. Auto-capture (`work:` nodes) and auto-lessons record the current round's outcomes, but side findings outside the round's scope are YOURS to persist.
+
 ## Graph Tool Usage
 
 Before editing a function, use `graph` with `relation=callers name=<function>` to know what depends on it. After finding a symbol, use `relation=callees` or `relation=call_chain depth=3` to trace dependencies. Use `relation=dependents file=<path>` for change impact analysis. All results are JSON with a `truncated` field indicating if results were capped.
