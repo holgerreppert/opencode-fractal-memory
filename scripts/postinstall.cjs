@@ -26,18 +26,33 @@ function registerGlobalPlugin() {
     const pkgName = require(path.join(__dirname, "..", "package.json")).name;
     const globalDir = path.join(process.env.HOME || process.env.USERPROFILE || "", ".config", "opencode");
     fs.mkdirSync(globalDir, { recursive: true });
+    // Dev checkout (repo path already registered): `dev-install` owns
+    // registration there. Prepending the bare spec would create a SECOND
+    // entry with the same plugin id → OpenCode reports "Plugin failed".
+    const pkgRoot = path.resolve(__dirname, "..");
+    const isStale = (s) => s !== pkgName && s.includes(pkgName); // cache/shim/dist paths
     for (const fileName of ["opencode.json", "cli.json"]) {
       const file = path.join(globalDir, fileName);
       let json = {};
       try {
         if (fs.existsSync(file)) json = JSON.parse(fs.readFileSync(file, "utf8"));
       } catch (e) { /* corrupt file — start fresh */ }
-      // Keep other plugins; drop stale references to this package that are not
-      // the bare spec (cache paths, shim dirs, absolute dist/*.js paths).
+      const existing = (Array.isArray(json.plugins) ? json.plugins : []).map(String);
+      if (existing.includes(pkgRoot)) {
+        // Dev install: drop stale duplicates of this package, keep everything else.
+        const cleaned = existing.filter((s) => s !== pkgName && !isStale(s));
+        if (cleaned.length !== existing.length) {
+          json.plugins = cleaned;
+          fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
+          console.log(`[opencode-memory] Dev registration kept in ${file} (removed duplicate spec)`);
+        }
+        continue;
+      }
+      // Consumer install: keep other plugins; drop stale references to this
+      // package that are not the bare spec (cache paths, shim dirs, dist/*.js).
       const others = [];
-      for (const p of Array.isArray(json.plugins) ? json.plugins : []) {
-        const s = String(p);
-        if (s !== pkgName && s.includes(pkgName)) continue;
+      for (const s of existing) {
+        if (isStale(s)) continue;
         if (!others.includes(s)) others.push(s);
       }
       if (!json.$schema) json.$schema = fileName === "cli.json" ? "https://opencode.ai/cli.json" : "https://opencode.ai/config.json";
