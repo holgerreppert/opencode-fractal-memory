@@ -239,6 +239,12 @@ export interface MemConfig {
     historyTtlDays: number;
     nudgePressureThreshold: number;
     notificationMode: "off" | "chat" | "toast";
+    autoArchive: {
+      enabled: boolean;
+      minTokens: number;
+      keepRecent: number;
+      maxPerRun: number;
+    };
   } | undefined;
   dreamRsi?: {
     enabled: boolean;
@@ -657,6 +663,12 @@ const DEFAULT_CONFIG: MemConfig = {
     historyTtlDays: 30,
     nudgePressureThreshold: 0.6,
     notificationMode: "chat",
+    autoArchive: {
+      enabled: true,
+      minTokens: 5000,
+      keepRecent: 6,
+      maxPerRun: 3,
+    },
   },
   smallModel: {},
 };
@@ -735,6 +747,14 @@ const ContextCompressionSchema = z.object({
   historyTtlDays: z.number().positive().int().default(30),
   nudgePressureThreshold: z.number().min(0).max(1).default(0.6),
   notificationMode: z.enum(["off", "chat", "toast"]).default("chat"),
+  // P1 policy auto-archive (archive-noise reduction): deterministic round-end
+  // archiving — old + big + non-protected messages, biggest-first, capped.
+  autoArchive: z.object({
+    enabled: z.boolean().default(true),
+    minTokens: z.number().int().min(0).default(5000),
+    keepRecent: z.number().int().min(1).default(6),
+    maxPerRun: z.number().int().min(1).default(3),
+  }).default({ enabled: true, minTokens: 5000, keepRecent: 6, maxPerRun: 3 }),
 });
 
 export const DreamRsiSchema = z.object({

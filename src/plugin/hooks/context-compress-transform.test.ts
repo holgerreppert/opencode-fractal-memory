@@ -397,8 +397,8 @@ describe("createContextCompressTransformHandler", () => {
     await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
     const texts = (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "");
     const joined = texts.join("\n");
-    expect(joined).toContain("PRESSURE at ~");
-    expect(joined).toContain("Archive now");
+    expect(joined).toContain("PRESSURE ~");
+    expect(joined).toContain("archivecontext(allFlagged:true)");
   });
 
   test("does not add pressure directive when threshold not crossed", async () => {

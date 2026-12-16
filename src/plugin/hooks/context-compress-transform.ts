@@ -5,6 +5,7 @@ import { memLog } from "../../logging";
 import type { MessagesEvent, PluginHooks } from "./types";
 import { getCompressState, rebuildCompressState, markDeadCompressEntries } from "../../application/context-compression/state";
 import { estimateMessageTokens, realMessageTokens, type SizableMessage } from "../../application/context-compression/message-size";
+import { isProtectedMessage } from "../../application/context-compression/protected";
 
 const HIGH_PRIORITY_TOKENS = 5000;
 const MEDIUM_PRIORITY_TOKENS = 500;
@@ -136,6 +137,11 @@ function buildNudgeLine(
     if (tokens <= 0) continue;
     totalTokens += tokens;
     if (!largest || tokens > largest.tokens) largest = { id, tokens };
+    // P2: protected content (checkpoint blocks) still counts toward pressure
+    // but is NEVER flagged as an archive candidate — flagging the one message
+    // that must never be archived made every nudge half-invalid.
+    const text = msg.parts?.find((p) => p.type === "text")?.text;
+    if (typeof text === "string" && isProtectedMessage(text)) continue;
     const tag = real !== null ? "real" : "est";
     if (tokens >= HIGH_PRIORITY_TOKENS) {
       high.push(`[message ${id}] (~${tokens.toLocaleString()} tok, ${tag})`);
@@ -167,11 +173,14 @@ function buildNudgeLine(
     lines.push(`  MEDIUM priority: ${medium.join(", ")}`);
   }
   if (high.length > 0 || medium.length > 0) {
-    lines.push(`  Use the message ids above (markers on the messages) directly as archivecontext(messageId="<id>") or archivecontext(messageIds=[...]), or archive all HIGH at once with archivecontext(allFlagged:true), or a contiguous block with archivecontext(range="msg_A:msg_B") / range="msg_A-msg_B" (inclusive, auto-descriptions). Ids already archived are skipped harmlessly.`);
-  }
-  if (underPressure) {
+    // P5 (archive-noise reduction): ONE compact instruction line instead of
+    // the old 2-line id-usage explainer + pressure paragraph — the tool
+    // description already documents selectors, and old/nudge ids going
+    // "unknown" was the main source of noisy skip chatter.
     lines.push(
-      `  PRESSURE at ~${pressurePct}% of the ${CONTEXT_LIMIT_TOKENS.toLocaleString()}-token limit. Archive now: call archivecontext(allFlagged:true) (or pass the ids above as messageIds=[...], or range="msg_A:msg_B" for a contiguous block). Consolidate-then-prune — archive completed investigations, obsolete context and superseded decisions, not just the largest ones; keep task-critical context. Originals are permanently saved; nothing is lost.`,
+      underPressure
+        ? `  PRESSURE ~${pressurePct}%: archive the flagged ids with archivecontext(allFlagged:true) — one call, no narration in your reply; skip anything protected.`
+        : `  Archive flagged ids via archivecontext(allFlagged:true) when convenient — one call, no narration in your reply.`,
     );
   }
   return lines.join("\n");

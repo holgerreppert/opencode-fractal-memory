@@ -9,6 +9,7 @@ import { cleanupMiddleTermCaptures } from "../state";
 import { ensureBackgroundGraph } from "../../application/graph/build";
 import { replaySessionQueries, formatReplayResult, persistBestStrategy, sweepNodeRatings, adaptBeta, recordSweepOnPersist } from "../../application/dream-rsi";
 import { stampSessionOutcome } from "../../application/outcome-grounding";
+import { runAutoArchive } from "../../application/context-compression/auto-archive";
 import type { SessionApi } from "../session-api";
 import type { PluginHooks } from "./types";
 
@@ -101,6 +102,17 @@ export function createEventHandler(
       await stampSessionOutcome(store, sessionId);
     } catch (err) {
       memLog("warn", "events", "Outcome stamping failed", { sessionId, error: String(err) });
+    }
+
+    // P1 policy auto-archive (archive-noise reduction): deterministic
+    // round-end archiving of old + big + non-protected messages, so the
+    // agent no longer needs per-turn nudge/id handling. Digest is logged,
+    // never narrated (P5). Feature-detected — partial configs/mocks skip.
+    try {
+      const archiveDigest = await runAutoArchive(store, config, sessionId, client);
+      if (archiveDigest) tasks.push("auto-archive");
+    } catch (err) {
+      memLog("warn", "events", "Policy auto-archive failed", { sessionId, error: String(err) });
     }
 
     // Dream-RSI: replay session queries against alternative strategies
