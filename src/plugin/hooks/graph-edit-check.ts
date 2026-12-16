@@ -45,7 +45,7 @@ export function createGraphEditCheckHandler(config: MemConfig, directory: string
 
       if (!graph) return;
 
-      const context = getFileContext(graph, filePath);
+      const context = getFileContext(graph, filePath, root);
       if (!context || context.dependents.length === 0) return;
 
       const warning = `\n\n⚠️  This file has ${context.dependents.length} dependent(s). Changes may affect:\n${context.dependents.slice(0, 8).map(d => `   - ${d}`).join("\n")}`;

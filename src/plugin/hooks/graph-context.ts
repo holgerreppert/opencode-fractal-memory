@@ -40,7 +40,7 @@ export function createGraphContextHandler(config: MemConfig, directory?: string)
 
       const graph = getActiveGraph();
       if (hasGraph(graph)) {
-        const context = getFileContext(graph, filePath);
+        const context = getFileContext(graph, filePath, directory);
         if (context) {
           const graphLines: string[] = [];
           if (context.imports.length > 0) {

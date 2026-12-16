@@ -1,4 +1,5 @@
 import { bidirectional } from "graphology-shortest-path";
+import { resolve } from "node:path";
 import type { CodeGraph, NodeData } from "./graph";
 
 export interface PathResult {
@@ -260,14 +261,19 @@ export interface FileContextResult {
   imports: string[];
 }
 
-export function getFileContext(graph: CodeGraph, filePath: string): FileContextResult | null {
+export function getFileContext(graph: CodeGraph, filePath: string, root?: string): FileContextResult | null {
   const g = graph.graph as any;
-  const fileId = `file::${filePath}`;
+  // Graph file nodes are keyed by the absolute path findCodeFiles produced.
+  // Callers (graph tool, refactor impact, read/edit hooks) pass paths as the
+  // agent wrote them — usually project-relative — so resolve against the
+  // project root when given; absolute input passes through resolve() unchanged.
+  const resolved = root !== undefined ? resolve(root, filePath) : filePath;
+  const fileId = `file::${resolved}`;
   if (!g.hasNode(fileId)) return null;
   const symbols: { name: string; kind: string; line: number }[] = [];
   g.forEachNode((id: string, attrs: any) => {
     const n = attrs as unknown as NodeData;
-    if (n.type === "symbol" && n.file === filePath) symbols.push({ name: n.label, kind: n.kind ?? "unknown", line: n.line ?? 0 });
+    if (n.type === "symbol" && n.file === resolved) symbols.push({ name: n.label, kind: n.kind ?? "unknown", line: n.line ?? 0 });
   });
   symbols.sort((a, b) => a.line - b.line);
 

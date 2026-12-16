@@ -504,7 +504,7 @@ Relations:
     args: {
       relation: "Which relation to resolve",
       name: "Symbol name EXACTLY as written in code (callers/callees/call_chain)",
-      file: "File path (imports/dependents)",
+      file: "File path (imports/dependents) — project-relative or absolute",
       depth: "Max depth for call_chain",
       query: "Short single token for search (substring match — NOT a sentence)",
       from: "Start node id for path",
@@ -654,7 +654,7 @@ Relations:
     args: {
       relation: "The type of graph query to perform",
       name: "Symbol name (required for callers, callees, call_chain)",
-      file: "File path (required for imports, dependents)",
+      file: "File path (required for imports, dependents) — project-relative or absolute",
       depth: "Max depth for call_chain (default 5)",
       query: "Search query (required for search)",
       from: "Source node ID (required for path)",

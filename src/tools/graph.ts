@@ -110,13 +110,13 @@ export function executeGraphTool(params: GraphToolParams, root?: string): GraphT
       }
       case "imports": {
         if (!params.file) return { relation: "imports", results: [], truncated: false, error: "file is required for imports" };
-        const context = getFileContext(graph, params.file);
+        const context = getFileContext(graph, params.file, projectRoot);
         if (!context) return { relation: "imports", results: [], truncated: false, error: `File not found in graph: ${params.file}` };
         return { relation: "imports", results: context.imports, truncated: false };
       }
       case "dependents": {
         if (!params.file) return { relation: "dependents", results: [], truncated: false, error: "file is required for dependents" };
-        const context = getFileContext(graph, params.file);
+        const context = getFileContext(graph, params.file, projectRoot);
         if (!context) return { relation: "dependents", results: [], truncated: false, error: `File not found in graph: ${params.file}` };
         return { relation: "dependents", results: context.dependents, truncated: false };
       }

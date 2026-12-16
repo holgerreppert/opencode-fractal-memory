@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CodeGraph } from "./graph";
-import { callers, callees, callChain, searchNodes } from "./query";
+import { callers, callees, callChain, getFileContext, searchNodes } from "./query";
 
 function makeTestGraph(): CodeGraph {
   const g = new CodeGraph();
@@ -22,6 +22,33 @@ function makeTestGraph(): CodeGraph {
 
   return g;
 }
+
+describe("getFileContext path resolution", () => {
+  test("resolves project-relative paths against root", () => {
+    const g = new CodeGraph();
+    g.addFile("/proj/src/a.ts");
+    g.addSymbol("/proj/src/a.ts", "main", "fn", 1);
+    const ctx = getFileContext(g, "src/a.ts", "/proj");
+    expect(ctx).not.toBeNull();
+    expect(ctx!.symbols.map(s => s.name)).toEqual(["main"]);
+  });
+
+  test("absolute paths pass through root unchanged", () => {
+    const g = new CodeGraph();
+    g.addFile("/proj/src/a.ts");
+    g.addSymbol("/proj/src/a.ts", "main", "fn", 1);
+    const ctx = getFileContext(g, "/proj/src/a.ts", "/other/root");
+    expect(ctx).not.toBeNull();
+    expect(ctx!.symbols.map(s => s.name)).toEqual(["main"]);
+  });
+
+  test("without root keeps exact-match legacy behavior", () => {
+    const g = new CodeGraph();
+    g.addFile("/proj/src/a.ts");
+    expect(getFileContext(g, "src/a.ts")).toBeNull();
+    expect(getFileContext(g, "/proj/src/a.ts")).not.toBeNull();
+  });
+});
 
 describe("callers", () => {
   test("finds direct callers of a symbol", () => {

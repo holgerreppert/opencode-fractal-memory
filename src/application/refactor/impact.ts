@@ -17,7 +17,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { CodeGraph } from "../graph/graph";
 import { callers, getFileContext, searchNodes } from "../graph/query";
 import { findCodeFiles } from "../graph/detect";
@@ -302,14 +302,16 @@ export function analyzeFileImpact(root: string, graph: CodeGraph | null, filePat
 
   let exists = false;
   try {
-    readFileSync(`${root.replace(/\/$/, "")}/${normalized}`, "utf-8");
+    // resolve() accepts both project-relative and absolute input — the old
+    // `${root}/${normalized}` concat broke on absolute paths.
+    readFileSync(resolve(root, normalized), "utf-8");
     exists = true;
   } catch {
     exists = false;
   }
   if (!exists) pushNote(notes, "file not found on disk — path may be wrong or it was moved/deleted");
 
-  const context = graph ? getFileContext(graph, normalized) : null;
+  const context = graph ? getFileContext(graph, normalized, root) : null;
   if (!graph) pushNote(notes, "code graph unavailable — dependents/imports skipped, textual scan only");
   else if (!context) pushNote(notes, "file not in graph (not indexed yet) — dependents/imports may be incomplete");
 
