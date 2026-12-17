@@ -422,6 +422,53 @@ describe("createContextCompressTransformHandler", () => {
     expect(joined).toContain("archived 0");
   });
 
+  test("P3: dashboard cites the durable registry even when in-memory state is empty (post-compaction)", async () => {
+    // Simulates right after opencode compaction: the in-memory block map is
+    // cleared (archived 0 from state) but the registry node still lists the
+    // session's archived messages — the citation must come from the DB.
+    const config = makeConfig();
+    const store = makeRegistryStore([
+      { ref: "m0001", msgId: "msg-dead-1", status: "compacted", summary: "old analysis", label: "contexthistory:ses-test:0", topic: "analysis" },
+      { ref: "m0002", msgId: "msg-dead-2", status: "archived", summary: "old fix", label: "contexthistory:ses-test:0", topic: "fix" },
+    ]);
+    const handler = createContextCompressTransformHandler(store, config, { value: SESSION });
+    const output = { messages: [
+      makeMessage("msg-live-1", "user", "small text"),
+      makeMessage("msg-live-2", "user", "continue"),
+    ] };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+    const texts = (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "");
+    const joined = texts.join("\n");
+    // 2 registry entries (archived + compacted both count — content retrievable)
+    expect(joined).toContain("archived 2");
+    // ...and the address itself is stated so a summarizing compaction can't
+    // take the only pointer with it.
+    expect(joined).toContain('memory(fetch, "contexthistory:index:ses-test")');
+  });
+
+  test("P3: placeholder carries the registry fallback line", async () => {
+    const config = makeConfig();
+    const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });
+    recordCompressBlock(SESSION, "msg-2", {
+      blockId: "m0001",
+      nodeId: "node-x",
+      label: "contexthistory:ses-test:0",
+      summary: "assistant explained the fix",
+      topic: "fixing graph hook",
+    });
+    const output = { messages: [
+      makeMessage("msg-1", "user", "Please fix it"),
+      makeMessage("msg-2", "assistant", "long explanation"),
+      makeMessage("msg-3", "user", "continue"),
+    ] };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+    const msgs = output.messages as Array<{ id?: string; parts: Array<{ text?: string }> }>;
+    const real = withoutDashboard(msgs);
+    const placeholder = real[1]!.parts[0]!.text ?? "";
+    expect(placeholder).toContain("[registry] all archived messages for this session");
+    expect(placeholder).toContain('label="contexthistory:index:ses-test"');
+  });
+
   test("nudge suggests allFlagged:true for HIGH priority messages", async () => {
     const config = makeConfig();
     const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });

@@ -80,6 +80,10 @@ function replaceCompressedMessages(
       continue;
     }
     // ARCHIVE: replace with synthetic placeholder linking to the saved node.
+    // P3 (ARC-style citation): the placeholder carries BOTH the direct label
+    // AND the registry index — if opencode compaction summarizes this text
+    // away, the registry address is re-derived from the DB every turn (see
+    // readRegistryCount), so the pointer can never be permanently lost.
     const marker = injectionMarker(config, "context-compress", "compressed " + entry.blockId);
     const synthetic = {
       role: "user", id: msg.id,
@@ -89,6 +93,7 @@ function replaceCompressedMessages(
 ${entry.topic}: ${entry.summary}
 
 [${entry.blockId}] "${entry.summary}" — full content saved as ${entry.label} — memory(mode="fetch", label="${entry.label}")
+[registry] all archived messages for this session: memory(mode="fetch", label="contexthistory:index:${sessionId}")
 ${config.injectionVisibility?.enabled === false ? "" : `[memory-plugin:context-compress] archived as ${entry.label} (msg ${entry.blockId})`}`,
       }],
     };
@@ -99,6 +104,30 @@ ${config.injectionVisibility?.enabled === false ? "" : `[memory-plugin:context-c
     memLog("debug", "context-compress", "Pruned messages replaced in transform", { sessionId, replaced, deleted });
   }
   return out;
+}
+
+// Durable registry citation (P3, ARC-style): read the session's archive
+// address book straight from the DB. Unlike the in-memory compress state
+// (cleared + rebuilt-without-dead-entries on compaction), the registry node
+// survives compaction — so the nudge can ALWAYS re-state where archived
+// content lives, even right after opencode summarized the pointers away.
+// Returns { count, label } or null when no registry exists yet.
+async function readRegistryCitation(
+  store: MemoryStore,
+  sessionId: string,
+): Promise<{ count: number; label: string } | null> {
+  try {
+    const label = `contexthistory:index:${sessionId}`;
+    const registry = await store.getNodeByLabel("project", label, true);
+    if (!registry?.content) return null;
+    const parsed = JSON.parse(registry.content) as { entries?: Array<{ status?: string }> };
+    const entries = parsed.entries ?? [];
+    const count = entries.filter((e) => e.status === "archived" || e.status === "compacted").length;
+    if (count <= 0) return null;
+    return { count, label };
+  } catch {
+    return null;
+  }
 }
 
 // DCP-style priority nudges: list high/medium-priority messages with their
@@ -122,6 +151,7 @@ function buildNudgeLine(
   archivedCount: number,
   store?: MemoryStore,
   sessionId?: string,
+  registryCitation?: { count: number; label: string } | null,
 ): string | null {
   const high: string[] = [];
   const medium: string[] = [];
@@ -153,8 +183,14 @@ function buildNudgeLine(
   const pressurePct = Math.round((totalTokens / CONTEXT_LIMIT_TOKENS) * 100);
   const underPressure = totalTokens / CONTEXT_LIMIT_TOKENS >= pressureThreshold;
   const largestStr = largest ? `${largest.id} (${largest.tokens.toLocaleString()} tok)` : "—";
+  // P3: the durable citation prefers the DB registry count over the
+  // in-memory count — after opencode compaction the in-memory state loses
+  // dead entries, which used to make "archived N" drop to 0 exactly when the
+  // pointers disappeared. The registry survives; cite it.
+  const archivedShown = registryCitation && registryCitation.count > archivedCount ? registryCitation.count : archivedCount;
+  const citationStr = registryCitation ? ` | → memory(fetch, "${registryCitation.label}")` : "";
   const dashboard =
-    `[memory-plugin:context-compress] context ${pressurePct}% | ${high.length + medium.length} msg >${MEDIUM_PRIORITY_TOKENS.toLocaleString()} tok | largest ${largestStr} | archived ${archivedCount}`;
+    `[memory-plugin:context-compress] context ${pressurePct}% | ${high.length + medium.length} msg >${MEDIUM_PRIORITY_TOKENS.toLocaleString()} tok | largest ${largestStr} | archived ${archivedShown}${citationStr}`;
   // Persist a pressure sample for the management app's Context tab (pressure
   // history chart). Fire-and-forget — never block the transform.
   if (store && sessionId && typeof store.recordContextPressure === "function") {
@@ -251,7 +287,12 @@ export function createContextCompressTransformHandler(
       injectMessageMarkers(pruned, compressedIds);
 
       // 3. Priority nudge line after the last user message (deduped per turn).
-      const nudge = buildNudgeLine(pruned, compressedIds, nudgeSeen, ccConfig?.nudgePressureThreshold ?? 0.6, state.blocks.size, store, sessionId);
+      // P3: read the durable registry citation from the DB first — this is
+      // what keeps "archived N → fetch <registry>" visible after opencode
+      // compaction has summarized the in-conversation pointers away.
+      let registryCitation: { count: number; label: string } | null = null;
+      registryCitation = await readRegistryCitation(store, sessionId);
+      const nudge = buildNudgeLine(pruned, compressedIds, nudgeSeen, ccConfig?.nudgePressureThreshold ?? 0.6, state.blocks.size, store, sessionId, registryCitation);
       if (nudge) {
         const lastUserIdx = [...pruned].reverse().findIndex((m) => m.role === "user");
         if (lastUserIdx >= 0) {
