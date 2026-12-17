@@ -4,6 +4,7 @@ import type { MemoryNode as StoredMemoryNode } from "../../storage/types";
 import { getPressurePhase } from "../../application/adaptive-pressure";
 import { injectionMarker, recordInjection } from "../../application/injection-visibility";
 import { getActiveRerankMode } from "../../application/dream-rsi";
+import { wasDownvotedThisSession } from "../../application/rate-dedup";
 import { rerank } from "../../application/ranking/rerank";
 import { memLog } from "../../logging";
 import type { MessagesEvent, PluginHooks } from "./types";
@@ -152,9 +153,9 @@ async function judgePriorInjections(
   }
 }
 
-function formatMemoryBlock(results: QueryResult[]): string {
+function formatMemoryBlock(results: QueryResult[], downvotedIds?: Set<string>): string {
   const lines: string[] = [];
-  const labels: string[] = [];
+  const inviteIds: string[] = [];
   lines.push("<memory_context>");
   for (const r of results) {
     const node = r.node;
@@ -166,13 +167,19 @@ function formatMemoryBlock(results: QueryResult[]): string {
     lines.push(`  <entry label="${label}" type="${type}" importance="${importance.toFixed(2)}">`);
     lines.push(`    ${snippet}`);
     lines.push(`  </entry>`);
-    labels.push(label);
+    // Bug 5 (2026-12-17 report): suggest the node ID, not just the label —
+    // `rate` by label failed ("dot:agents-md not found") while the ID always
+    // resolves. One line per entry so one call per entry stays true.
+    if (node.id && !(downvotedIds?.has(node.id) ?? false)) {
+      inviteIds.push(`id="${node.id}" (${label})`);
+    }
   }
   lines.push("</memory_context>");
   // Explicit rating invitation: the agent is aware of rating only if asked.
-  // One compact line (~30 tokens); labels listed so one call per entry works.
-  if (labels.length > 0) {
-    lines.push(`<!-- If an entry helped your answer — or wasted tokens on irrelevance — rate it (one call per entry): learn(mode="rate", label="<entry-label>", helpful=true|false). Entries: ${labels.join(", ")} -->`);
+  // Bug 4: entries the agent already downvoted this session are dropped from
+  // the invite — "stop asking" was part of the report.
+  if (inviteIds.length > 0) {
+    lines.push(`<!-- If an entry helped your answer — or wasted tokens on irrelevance — rate it (one call per entry, prefer id): learn(mode="rate", id="<node-id>", helpful=true|false). Entries: ${inviteIds.join(", ")} -->`);
   }
   return lines.join("\n");
 }
@@ -281,6 +288,15 @@ export function createMessagesTransformHandler(
         const excludedTypes = new Set(arConfig.excludeTypes ?? ["research"]);
         let filtered = results.filter(r => r.node?.content && !(r.node?.id && seen.has(r.node.id)) && !(r.node?.type && excludedTypes.has(r.node.type)));
         const preGateCount = filtered.length;
+        // Bug 4 (2026-12-17 report): usefulness must actually gate injection.
+        // A node downvoted 15+ times (usefulness → 0) kept getting re-injected
+        // because only importance was gated. Floor: usefulness <= 0 is never
+        // injected (null/undefined = never rated → allowed).
+        const beforeUsefulness = filtered.length;
+        filtered = filtered.filter(r => (r.node?.usefulnessScore ?? 1) > 0);
+        if (beforeUsefulness - filtered.length > 0) {
+          memLog("debug", "messages-transform", `Usefulness floor: skipped ${beforeUsefulness - filtered.length} node(s) with usefulness <= 0`);
+        }
         filtered = filtered.filter(r => (r.node?.importance ?? 0) >= minImp);
         if (preGateCount - filtered.length > 0) {
           memLog("debug", "messages-transform", `Importance gate: skipped ${preGateCount - filtered.length}/${preGateCount} low-importance nodes (min=${minImp}, phase=${phase})`);
@@ -335,7 +351,14 @@ export function createMessagesTransformHandler(
           }
         }
 
-        const memoryBlock = formatMemoryBlock(injectedNodes);
+        // Bug 4: the invite never suggests entries already downvoted this
+        // session ("stop asking" from the report).
+        const downvoted = new Set(
+          injectedNodes
+            .map(r => r.node?.id)
+            .filter((id): id is string => id !== undefined && wasDownvotedThisSession(sessionId, id)),
+        );
+        const memoryBlock = formatMemoryBlock(injectedNodes, downvoted);
         if (!memoryBlock) return;
         for (const r of injectedNodes) {
           if (r.node?.id) {

@@ -2,6 +2,7 @@ import { tool } from "../tools/define-tool";
 import type { MemoryScope, MemoryStore } from "../storage/sqlite";
 import { generateEmbedding } from "../infrastructure/llm/embeddings";
 import { memLog, getSessionId } from "../logging";
+import { recordRateDownvote } from "../application/rate-dedup";
 import { onNodeCreated } from "../storage/auto-edges";
 import { resolveNode, resolveNodeByLabel, wrapWithContextWarning, wrapWithTracking, normalizeScope, stripScopePrefix } from "./shared";
 
@@ -203,13 +204,32 @@ export function MemoryRate(store: MemoryStore) {
       } else if (args.helpful === false && args.usefulness_score === undefined) {
         // Downvote: gentle, floored — too much negative feedback destroys
         // query value, so one vote can never zero a node from above 0.5.
+        // Bug 4 (2026-12-17 report): 15+ repeated downvotes of the same node
+        // each reported success while the score sat at 0 — clamp, count, and
+        // SAY so, so the agent stops voting and stops expecting an effect.
         const node = await store.getNode(nodeId);
-        updates.usefulnessScore = Math.max(0, (node.usefulnessScore ?? 0) - 0.5);
+        const before = node.usefulnessScore ?? 0;
+        if (before <= 0) {
+          const session = getSessionId();
+          const count = session ? recordRateDownvote(session, nodeId) : 0;
+          return `Node ${nodeId.slice(0, 8)} is already at usefulness 0 (excluded from injection)${count > 0 ? ` — downvoted ${count}× this session` : ""}. No further penalty applied; no need to vote again.`;
+        }
+        updates.usefulnessScore = Math.max(0, before - 0.5);
       }
       if (Object.keys(updates).length === 0) {
         return "No updates applied.";
       }
       await store.updateNode(nodeId, updates);
+      if (args.helpful === false) {
+        const session = getSessionId();
+        if (session) {
+          const count = recordRateDownvote(session, nodeId);
+          if (count >= 2) {
+            const node = await store.getNode(nodeId).catch(() => null);
+            return `Downvoted ${count}× this session → node ${nodeId.slice(0, 8)} usefulness ${node?.usefulnessScore ?? 0}/5. Repeated votes have diminishing effect — nodes at 0 are excluded from injection entirely; no need to keep voting.`;
+          }
+        }
+      }
       const vote = args.helpful === true ? "timesHelpful incremented" : args.helpful === false ? "downvoted (usefulness −0.5)" : "";
       return `Updated node ${nodeId?.slice(0,8)}: ${vote}${args.usefulness_score !== undefined ? ` usefulnessScore set to ${args.usefulness_score}` : ""}`;
     },
@@ -251,10 +271,11 @@ ${node.content}${node.summary ? "\n\nSummary:\n" + node.summary : ""}${keywords 
 
 export function MemoryFetch(store: MemoryStore) {
   const t = tool({
-    description: `Fetch a specific memory node by exact label (default scope: project — pass scope="global" for global nodes). Pass the label EXACTLY as stored — never prepend "project:"/"global:" (scope is a separate arg). File summaries are stored with label prefix 'file:' — use memory(mode="search", query="file:<filename>") to find them.`,
+    description: `Fetch a specific memory node by exact label (default scope: project — pass scope="global" for global nodes). Pass the label EXACTLY as stored — never prepend "project:"/"global:" (scope is a separate arg). File summaries are stored with label prefix 'file:' — use memory(mode="search", query="file:<filename>") to find them. For contexthistory nodes (archived conversation), pass slice="m0413" to get ONE archived message instead of the whole chain.`,
     args: {
       label: tool.schema.string().optional().describe("Exact label as stored, e.g. rule:mandatory:memory — do NOT prepend project:/global:"),
       scope: tool.schema.enum(["global", "project"]).optional().describe("Scope of the node (default project) — separate from the label"),
+      slice: tool.schema.string().optional().describe('Slice extraction for multi-slice nodes (contexthistory): a message ref like "m0413" (from the receipt/placeholder) or a 1-based position ("3"). Returns only that slice; lists available refs when not found.'),
     },
     async execute(args) {
       const scope = args.scope ?? "project";
@@ -263,6 +284,40 @@ export function MemoryFetch(store: MemoryStore) {
 
       try {
         const node = await store.getNodeByLabel(scope, label);
+
+        // Bug 9 (2026-12-17 report): contexthistory nodes concatenate many
+        // `--- slice mXXXX ---` entries (12k+ chars) — recovering ONE archived
+        // message meant searching inside a mega-node. slice= extracts it.
+        if (args.slice) {
+          const content = node.content ?? "";
+          const markers = [...content.matchAll(/^--- slice ([^\s]+) ---$/gm)];
+          if (markers.length === 0) {
+            return JSON.stringify({ success: false, error: `Node ${label} has no slices (slice extraction only works on multi-slice nodes like contexthistory chains).`, slice: args.slice }, null, 2);
+          }
+          const want = args.slice.trim();
+          let picked: { ref: string; start: number; end: number } | null = null;
+          const asIndex = /^\d+$/.test(want) ? Number(want) - 1 : -1;
+          for (let i = 0; i < markers.length; i++) {
+            const m = markers[i]!;
+            const ref = m[1] ?? "";
+            const start = m.index ?? 0;
+            const end = i + 1 < markers.length ? (markers[i + 1]!.index ?? content.length) : content.length;
+            if (ref === want || i === asIndex) { picked = { ref, start, end }; break; }
+          }
+          if (!picked) {
+            const refs = markers.map(m => m[1]).slice(0, 30);
+            return JSON.stringify({
+              success: false,
+              error: `Slice "${want}" not found in ${label}. Available refs (${markers.length}): ${refs.join(", ")}${markers.length > 30 ? ", …" : ""}`,
+              slice: want,
+            }, null, 2);
+          }
+          return JSON.stringify({
+            success: true,
+            node: { id: node.id, label: node.label, scope: node.scope, slice: picked.ref },
+            content: content.slice(picked.start, picked.end).trimEnd(),
+          }, null, 2);
+        }
         
         const recencyScore = node.lastAccessed 
           ? Math.exp(-(Date.now() - node.lastAccessed.getTime()) / (1000 * 60 * 60 * 24))

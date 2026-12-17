@@ -113,7 +113,9 @@ describe("createContextCompressTool", () => {
       );
       expect(result).toContain("Skipped");
       expect(result).toContain("msg-1 (already compressed)");
-      expect(result).toContain("unknown-msg (unknown)");
+      // Bug 1: "unknown" now explains why (and the id enters the negative
+      // cache so the digest stops re-flagging it).
+      expect(result).toContain("unknown-msg (not in model view");
       expect(getCompressState(SESSION).blocks.size).toBe(1);
     } finally {
       await store.close();
@@ -138,7 +140,7 @@ describe("createContextCompressTool", () => {
       // messageIds array form, unknown ids reported not thrown.
       const multi = await tool.execute({ messageIds: ["msg-1", "nope"] }, { sessionID: SESSION } as never);
       expect(multi).toContain("Archived 1 message(s)");
-      expect(multi).toContain("nope (unknown)");
+      expect(multi).toContain("nope (not in model view");
       // Empty id list is a friendly error.
       const empty = await tool.execute({ messageIds: ["  "] }, { sessionID: SESSION } as never);
       expect(empty).toContain("at least one non-empty message id");

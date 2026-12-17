@@ -74,8 +74,9 @@ Args:
   fromTime/toTime: ISO timestamp bounds (inclusive)
   pattern: substring filter (applied after range/time)
   delete: boolean — when true, messages are PERMANENTLY DELETED (no backup, no node created). When false (default), messages are ARCHIVED (saved to a memory node, recoverable later).
+  pause/resume: boolean — pause silences the digest's HIGH/MEDIUM archive flag lines for this session (the context-pressure dashboard stays); resume re-enables them and resets the nudge budget. Pass one, not both.
 
-Note on message ids: ids from compacted/older messages may no longer exist ("unknown") — prefer allFlagged or range over hand-picked ids from old nudge markers.
+Note on message ids: ids from compacted/older messages may no longer exist ("unknown") — the digest stops flagging such ids automatically; prefer allFlagged or range over hand-picked ids from old nudge markers.
 
 The plugin either replaces archived messages with a compact placeholder linking to the saved node, or permanently removes deleted messages.`,
     args: {
@@ -86,7 +87,11 @@ The plugin either replaces archived messages with a compact placeholder linking 
         'Archive a single message by id (shorthand — same ids the nudge/markers show, e.g. "msg_abc123"). Already-archived ids are skipped, not an error.',
       messageIds: "Archive several messages by id in one call. Already-archived ids are skipped, not an error.",
       allFlagged:
-        "Archive every nudge-flagged HIGH-priority message (>= 5000 tokens, max 10) in one call. Auto-generates topic/description from content. Overrides content. NOTE: allFlagged always ARCHIVES (never deletes) — bulk safety.",
+        "Archive every digest-flagged message (>= 500 tokens — the SAME threshold the digest flags at, max 10) in one call. Auto-generates topic/description from content. Overrides content. NOTE: allFlagged always ARCHIVES (never deletes) — bulk safety.",
+      pause:
+        "Pause the digest's HIGH/MEDIUM archive flag lines for this session (the context-pressure dashboard line stays). Use when the user says stop archiving. One-shot toggle — pass only pause.",
+      resume:
+        "Resume digest archive flag lines after pause — also resets the consecutive-nudge budget. One-shot toggle — pass only resume.",
       range:
         'Inclusive msgId range, e.g. "msg_abc:msg_def" or "msg_abc-msg_def" — archives every message between the two ids in view order (inclusive). Auto-generates description from content. Use to archive a contiguous block without listing each id.',
       fromTime: "ISO timestamp lower bound (inclusive) — only messages at/after this time are considered.",
@@ -130,7 +135,7 @@ WHEN vs WHAT — decision per your task:
 MODES — what + how + when + example:
   search — Find memories by keyword. Use BEFORE any edit/bash/write. Params: query (required, concise), limit (default 5), tagsFilter (intersection), rerank, rerank_mode "keyword"|"cross-encoder", task_intent. Ex: memory(mode="search", query="auth flow", limit=5) or memory_search(query="auth flow"). Also via alias: memory_search(query="auth flow"). Workflow: search → if >50% match then drilldown/get → set/verify.
   get — Get one node by UUID id (preferred) OR exact label. Scope defaults to project. Ex: memory(mode="get", id="6fb185e2-...") or memory_get(id="..."). Alias: memory_get.
-  fetch — Quick lookup by exact label (sticky, dot:, rule:, fact:). Scope defaults to project. Ex: memory(mode="fetch", label="fact:svelte-stack") or memory_fetch(label="fact:svelte-stack").
+  fetch — Quick lookup by exact label (sticky, dot:, rule:, fact:). Scope defaults to project. Ex: memory(mode="fetch", label="fact:svelte-stack") or memory_fetch(label="fact:svelte-stack"). For contexthistory chains (archived conversation) add slice="m0413" to get ONE archived message instead of the whole mega-node.
   drilldown — Full context with fractal source chain for a node found via search. Param: label (exact) or id. Use AFTER search when relevance >50%. Ex: memory(mode="drilldown", label="fact:opencode-fractal-memory-hub").
   drilldown_query — Top-down drilldown by keyword (no id needed). Ex: memory(mode="drilldown_query", query="ranking").
   set — Store new node. Required: label, content, type (semantic: fact/lesson/concept/decision/knowledge/how_to...; episodic: event/note/session...). **Mandatory: summary (1-2 lines) + keywords (5-10 comma tokens, BM25 ×2 for hub network) — auto-generated if omitted.** Optional: level, importance, sticky, usefulness_score, tags via metadata. Ex: memory(mode="set", label="fact:auth-decision", content="We chose JWT via ...", type="fact", summary="JWT via jose, RS256", keywords="auth,jwt,jose,RS256") or memory_set(label="...", content="...", type="fact", summary="...", keywords="...").
@@ -160,6 +165,8 @@ TIPS:
       id: "Node UUID (preferred) — from search/list results. get accepts id OR label.",
       label:
         "Unique label, e.g. fact:auth-decision — bare label only, never prefix project:/global:",
+      slice:
+        'fetch only: slice extraction for multi-slice nodes (contexthistory) — a message ref like "m0413" or 1-based position ("3"); returns just that slice',
       query: "Concise keywords (NOT the raw user message) — e.g. 'auth JWT verification'",
       content: "Full node content (markdown) — what + why it helps future-you",
       summary: "Short 1-2 line summary (150-220 chars) — BM25-indexed; auto-generated if omitted",
@@ -223,10 +230,11 @@ TIPS:
   // =========================================================================
   memory_fetch: {
     description:
-      'memory_fetch — alias for memory(mode="fetch"). USE WHEN you know the exact label (fact:..., rule:..., dot:...). Quick lookup by exact label. Ex: memory_fetch(label="fact:svelte-stack") or with scope global.',
+      'memory_fetch — alias for memory(mode="fetch"). USE WHEN you know the exact label (fact:..., rule:..., dot:...). Quick lookup by exact label. Ex: memory_fetch(label="fact:svelte-stack") or with scope global. For contexthistory chains add slice="m0413" to fetch ONE archived message instead of the whole node.',
     args: {
       label: "Exact label — e.g. 'fact:opencode-fractal-memory-hub', 'rule:mandatory:memory', 'dot:arch'",
       scope: "global = cross-project, project = current repo (default), all = both",
+      slice: 'Slice extraction for multi-slice nodes (contexthistory): message ref like "m0413" or 1-based position ("3") — returns only that slice',
     },
   },
 
@@ -585,16 +593,20 @@ NOTE: files ≥ autoSkeletonizeMinLines (300) get a skeleton auto-injected after
   // archivecontext targets pay off.
   // =========================================================================
   memory_session_messages: {
-    description: `List the messages in the current session ordered by how much context they consume (largest first), and optionally search message content. Sizes come from real provider token counts when available, otherwise from part-payload estimation — text, reasoning, tool outputs and file contents are all counted. Useful to find which messages are worth compressing with archivecontext, or to locate a specific tool output / reasoning trace by content.
+    description: `List the messages in the current session ordered by how much context they consume (largest first), and optionally search message content. Sizes use ONE tokenizer (part-payload estimation over text, reasoning, tool outputs and file contents — the same numbers the digest flags and archivecontext floors on), so minTokens filters exactly what each line displays. Useful to find which messages are worth compressing with archivecontext, or to locate a specific tool output / reasoning trace by content.
 
 Args:
   limit: max number of messages to return (default 10)
   pattern: optional substring to search across message content (text, reasoning, tool outputs, file contents); only matching messages are returned
-  minTokens: optional lower bound on message size in tokens (default 0)`,
+  minTokens: optional lower bound on message size in tokens (default 0) — applied to the same count shown per message
+  offset: pagination offset into the size-sorted result (default 0) — combine with limit to page; the header shows "X–Y of Z matching"
+  messageId: direct-fetch mode — return exactly ONE message (full text payload) by its raw id instead of the list; use to verify an id still exists and get its exact current size`,
     args: {
       limit: "Max number of messages to return (default 10)",
       pattern: "Substring to search across message content",
-      minTokens: "Minimum message size in tokens",
+      minTokens: "Minimum message size in tokens (same count the list displays)",
+      offset: "Pagination offset into the size-sorted matches (default 0)",
+      messageId: "Direct-fetch: return only this message by raw id (full payload) instead of the list",
     },
   },
 

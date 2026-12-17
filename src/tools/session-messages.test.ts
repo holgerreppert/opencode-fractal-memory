@@ -95,4 +95,49 @@ describe("createSessionMessagesTool", () => {
     const result = (await tool.execute({ limit: 10, pattern: "zzz-no-match" }, { sessionID: "ses-1" } as never)) as string;
     expect(result).toContain("No messages match");
   });
+
+  // ---- Bug 8 (2026-12-17 report): programmatic use ----
+
+  test("Bug 8: offset pages through size-sorted matches with a next-page hint", async () => {
+    const client = makeClient([
+      makeMsg("big", "assistant", [{ type: "text", text: "word ".repeat(2000) }]),
+      makeMsg("med", "assistant", [{ type: "text", text: "word ".repeat(500) }]),
+      makeMsg("small", "user", [{ type: "text", text: "hi" }]),
+    ]);
+    const tool = createSessionMessagesTool(client);
+    const page1 = (await tool.execute({ limit: 1, offset: 0 }, { sessionID: "ses-1" } as never)) as string;
+    expect(page1).toContain("[message big]");
+    expect(page1).toContain("1–1 of 3");
+    expect(page1).toContain("Next page: memory_session_messages(offset=1");
+    const page2 = (await tool.execute({ limit: 1, offset: 1 }, { sessionID: "ses-1" } as never)) as string;
+    expect(page2).toContain("[message med]");
+    expect(page2).not.toContain("[message big]");
+    expect(page2).toContain("2–2 of 3");
+  });
+
+  test("Bug 8: messageId direct-fetch returns exactly one message with full payload", async () => {
+    const client = makeClient([
+      makeMsg("m1", "user", [{ type: "text", text: "hi" }]),
+      makeMsg("m2", "assistant", [{ type: "tool", tool: "shell", state: { status: "completed", output: "payload-body ".repeat(50) } }]),
+    ]);
+    const tool = createSessionMessagesTool(client);
+    const one = (await tool.execute({ messageId: "m2" }, { sessionID: "ses-1" } as never)) as string;
+    expect(one).toContain("[message m2]");
+    expect(one).toContain("payload-body");
+    expect(one).not.toContain("[message m1]");
+    const missing = (await tool.execute({ messageId: "mnope" }, { sessionID: "ses-1" } as never)) as string;
+    expect(missing).toContain("not found in the current view");
+  });
+
+  test("Bug 8: minTokens filters on the same count the line displays", async () => {
+    // ~1000 tok by estimate — must pass a 900 floor (old real/est mix failed).
+    const client = makeClient([
+      makeMsg("big", "assistant", [{ type: "text", text: "word ".repeat(3600) }]),
+      makeMsg("small", "user", [{ type: "text", text: "hi" }]),
+    ]);
+    const tool = createSessionMessagesTool(client);
+    const result = (await tool.execute({ limit: 10, minTokens: 900 }, { sessionID: "ses-1" } as never)) as string;
+    expect(result).toContain("[message big]");
+    expect(result).not.toContain("[message small]");
+  });
 });

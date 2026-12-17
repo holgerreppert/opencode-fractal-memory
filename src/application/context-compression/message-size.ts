@@ -94,6 +94,22 @@ export function realMessageTokens(msg: SizableMessage): number | null {
   return (typeof output === "number" ? output : 0) + (typeof reasoning === "number" ? reasoning : 0);
 }
 
+// Bug 3 of the 2026-12-17 report: ONE tokenizer, one number, used by the
+// digest header, the digest list, archivecontext's floors and
+// memory_session_messages. The old `real ?? est` mix made the same message
+// report different counts in different tools (real = provider output+reasoning
+// only — it ignores tool payloads; est = part-payload chars/4 — it can miss
+// provider tokens whose payload the view hides).
+// Rule: max(est, real) — deterministic, coherent everywhere, and never
+// undercounts: est covers the complete visible payload, real catches output
+// the projection dropped. (The old divergence — header on one number, list
+// on another — is what made the digest contradict itself.)
+export function messageTokens(msg: SizableMessage): number {
+  const est = estimateMessageTokens(msg);
+  const real = realMessageTokens(msg) ?? 0;
+  return Math.max(est, real);
+}
+
 // Per-part payload char counts grouped by type (for tool output display).
 export function partTypeChars(msg: SizableMessage): Record<string, number> {
   const out: Record<string, number> = {};

@@ -38,6 +38,7 @@ export function createMemoryTool(store: MemoryStore, defaultRerankMode?: "keywor
       scope: tool.schema.enum(["global", "project", "all"]).optional().describe(TOOL_INSTRUCTIONS.memory.args.scope),
       id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.id),
       label: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.label),
+      slice: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.slice),
       query: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.query),
       content: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.content),
       summary: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory.args.summary),

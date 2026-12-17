@@ -25,7 +25,25 @@ export type SessionCompressState = {
   refCounter: number;
   // True when the map was rebuilt from the DB (vs. built live this process)
   rebuilt: boolean;
+  // Bug 1 (2026-12-17 report): ids archivecontext answered "unknown" for.
+  // The digest must never re-flag them — a single unknown id caused ~15
+  // wasted retry turns because both sides read different message views.
+  unknownIds: Set<string>;
+  // Bug 7: user opt-out — when set, the digest shows the pressure dashboard
+  // but no HIGH/MEDIUM archive lines. Toggled by archivecontext(pause/resume).
+  archivingPaused: boolean;
+  // Bug 7: consecutive archive nudges shown WITHOUT a successful archive in
+  // between. At nudgeMaxConsecutive the flag lines go quiet (the retry
+  // spiral — nudge → failed retry → bigger retry message → nudge — stops);
+  // after nudgeMaxConsecutive suppressed nudges they get one more chance,
+  // and any successful archive resets both counters immediately.
+  nudgesSinceArchive: number;
+  suppressedNudges: number;
 };
+
+// Cap the negative cache so a long session with many compactions can't grow
+// it without bound. FIFO eviction of the oldest ids.
+const MAX_UNKNOWN_IDS = 200;
 
 const compressStateBySession = new Map<string, SessionCompressState>();
 
@@ -34,13 +52,41 @@ const MAX_SESSIONS = 64;
 export function getCompressState(sessionId: string): SessionCompressState {
   let state = compressStateBySession.get(sessionId);
   if (!state) {
-    state = { blocks: new Map(), refCounter: 1, rebuilt: false };
+    state = {
+      blocks: new Map(),
+      refCounter: 1,
+      rebuilt: false,
+      unknownIds: new Set(),
+      archivingPaused: false,
+      nudgesSinceArchive: 0,
+      suppressedNudges: 0,
+    };
     compressStateBySession.set(sessionId, state);
     if (compressStateBySession.size > MAX_SESSIONS) {
       compressStateBySession.delete(compressStateBySession.keys().next().value as string);
     }
   }
   return state;
+}
+
+/**
+ * Remember an id archivecontext could not resolve (Bug 1) so the digest
+ * stops re-flagging it. FIFO-capped; ids stay remembered across compaction
+ * (a compacted-away id never becomes resolvable again).
+ */
+export function markUnknownId(sessionId: string, msgId: string): void {
+  const state = getCompressState(sessionId);
+  if (state.unknownIds.has(msgId)) return;
+  state.unknownIds.add(msgId);
+  while (state.unknownIds.size > MAX_UNKNOWN_IDS) {
+    const oldest = state.unknownIds.values().next().value;
+    if (oldest === undefined) break;
+    state.unknownIds.delete(oldest);
+  }
+}
+
+export function isUnknownId(sessionId: string, msgId: string): boolean {
+  return getCompressState(sessionId).unknownIds.has(msgId);
 }
 
 export function recordCompressBlock(
@@ -51,6 +97,10 @@ export function recordCompressBlock(
   const state = getCompressState(sessionId);
   state.blocks.set(msgId, { ...entry, label: entry.label, deleted: entry.deleted ?? false });
   state.refCounter++;
+  // Bug 7: a successful archive proves the nudge worked — reset the
+  // consecutive-nudge budget so the digest may flag again.
+  state.nudgesSinceArchive = 0;
+  state.suppressedNudges = 0;
 }
 
 export function nextMsgRef(sessionId: string): string {

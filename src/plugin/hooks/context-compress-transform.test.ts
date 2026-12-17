@@ -551,4 +551,92 @@ describe("createContextCompressTransformHandler", () => {
     // Deleted msg-2 has no trace
     expect(real.map(m => m.parts[0]!.text!).join("\n")).not.toContain("ls returned nothing");
   });
+
+  // ---- 2026-12-17 bug-report regressions (Bugs 1/6/7) ----
+
+  test("Bug 1: ids in the unknown negative cache are never re-flagged", async () => {
+    const config = makeConfig();
+    const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });
+    // archivecontext answered "unknown" for msg-dead earlier this session.
+    const { markUnknownId } = await import("../../application/context-compression/state");
+    markUnknownId(SESSION, "msg-dead");
+    // Well past the 5,000-tok HIGH floor at any estimator ratio.
+    const bigText = "analysis line ".repeat(4000);
+    const output = { messages: [
+      makeMessage("msg-dead", "assistant", bigText),
+      makeMessage("msg-live", "assistant", bigText),
+      makeMessage("msg-3", "user", "continue"),
+    ] };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+    const texts = (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "").join("\n");
+    // Markers are injected on every message (navigation aid) — the FLAG LIST
+    // is what must exclude the dead id.
+    const highLine = texts.split("\n").find(l => l.includes("HIGH priority")) ?? "";
+    expect(highLine).toContain("[message msg-live]");
+    expect(highLine).not.toContain("[message msg-dead]");
+    const mediumLine = texts.split("\n").find(l => l.includes("MEDIUM priority")) ?? "";
+    expect(mediumLine).not.toContain("[message msg-dead]");
+  });
+
+  test("Bug 6: archive receipts are counted but never flagged", async () => {
+    const config = makeConfig();
+    const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });
+    // Pad the receipt past the 500-tok MEDIUM floor so exclusion is meaningful.
+    const entries = Array.from({ length: 40 }, (_, i) => `- [m${String(i).padStart(4, "0")}] "description of archived message number ${i} with enough words" → contexthistory:${SESSION}:0`).join("\n");
+    const receipt = `## Archived 40 message(s) (−8,000 tok) → context history\nTopic: batch | Registry: contexthistory:index:${SESSION}\n${entries}`;
+    expect(receipt.length / 4).toBeGreaterThan(500);
+    const output = { messages: [
+      makeMessage("msg-1", "assistant", receipt),
+      makeMessage("msg-3", "user", "continue"),
+    ] };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+    const texts = (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "").join("\n");
+    // Dashboard may appear, but the receipt id must not be in a flag list.
+    expect(texts).not.toContain("HIGH priority");
+    expect(texts).not.toContain("MEDIUM priority");
+  });
+
+  test("Bug 7: pause suppresses flag lines but keeps the dashboard", async () => {
+    const config = makeConfig();
+    const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });
+    getCompressState(SESSION).archivingPaused = true;
+    const bigText = "analysis line ".repeat(4000); // well past HIGH floor
+    const output = { messages: [
+      makeMessage("msg-1", "assistant", bigText),
+      makeMessage("msg-3", "user", "continue"),
+    ] };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+    const texts = (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "").join("\n");
+    expect(texts).toContain("[memory-plugin:context-compress] context "); // dashboard stays
+    expect(texts).not.toContain("HIGH priority");
+    expect(texts).not.toContain("archivecontext(allFlagged");
+  });
+
+  test("Bug 7: consecutive-nudge budget caps flag lines without an archive", async () => {
+    const config = makeConfig();
+    const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });
+    const bigText = "analysis line ".repeat(4000); // well past HIGH floor
+    const runOnce = async (): Promise<string> => {
+      const output = { messages: [
+        makeMessage("msg-1", "assistant", bigText),
+        makeMessage("msg-3", "user", `continue ${Math.random()}`), // vary → new nudge key
+      ] };
+      await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+      return (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "").join("\n");
+    };
+    const first = await runOnce();
+    expect(first).toContain("HIGH priority");
+    // Budget = 3; a 4th consecutive nudge without an archive goes quiet.
+    await runOnce();
+    await runOnce();
+    const fourth = await runOnce();
+    expect(fourth).not.toContain("HIGH priority");
+    expect(fourth).toContain("[memory-plugin:context-compress] context "); // dashboard stays
+    // A successful archive resets the budget → flags return.
+    recordCompressBlock(SESSION, "msg-old", {
+      blockId: "m0009", nodeId: "n", label: "contexthistory:ses-test:0", summary: "s", topic: "t",
+    });
+    const afterArchive = await runOnce();
+    expect(afterArchive).toContain("HIGH priority");
+  });
 });

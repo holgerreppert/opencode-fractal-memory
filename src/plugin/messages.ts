@@ -16,6 +16,15 @@ export interface SessionMessagePart extends MessagePart {
   name?: string | undefined;
   input?: unknown;
   isError?: boolean | undefined;
+  /**
+   * Tool-part state ({output, input, error}) — the payloads partPayloadText
+   * sizes. The projection used to drop it, so tool outputs were invisible to
+   * every consumer of session.messages() (archivecontext floors,
+   * memory_session_messages) while the transform view measured them fine:
+   * the two sides then disagreed about the same message (Bug 3/8, 2026-12-17
+   * report). Passed through verbatim; consumers must type-narrow.
+   */
+  state?: { output?: unknown; input?: unknown; error?: unknown } | undefined;
 }
 
 /** A normalized session message. */
@@ -65,6 +74,11 @@ function readParts(raw: Raw): SessionMessagePart[] {
         name: asString(part["name"]) ?? asString(part["toolName"]),
         input: part["input"] ?? part["args"],
         isError: part["isError"] === true,
+        // Keep tool payloads visible to token sizing (Bug 3/8): state.output
+        // is the multi-MB bash dump that dominates real context cost.
+        ...(part["state"] !== undefined && part["state"] !== null
+          ? { state: part["state"] as { output?: unknown; input?: unknown; error?: unknown } }
+          : {}),
       });
       continue;
     }

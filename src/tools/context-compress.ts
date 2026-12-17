@@ -5,8 +5,20 @@ import type { ToastService } from "../infrastructure/toast-service";
 import { memLog } from "../logging";
 import { wrapWithTracking } from "./shared";
 import { TOOL_INSTRUCTIONS } from "./tool-instructions";
-import { recordCompressBlock, nextMsgRef, getCompressState, rebuildCompressState } from "../application/context-compression/state";
-import { estimateMessageTokens, realMessageTokens, partPayloadText, type SizableMessage } from "../application/context-compression/message-size";
+import {
+  recordCompressBlock,
+  nextMsgRef,
+  getCompressState,
+  rebuildCompressState,
+  markUnknownId,
+} from "../application/context-compression/state";
+import {
+  messageTokens,
+  partPayloadText,
+  type SizableMessage,
+} from "../application/context-compression/message-size";
+import { isProtectedMessage, isArchiveReceipt } from "../application/context-compression/protected";
+import { MEDIUM_PRIORITY_TOKENS } from "../application/context-compression/thresholds";
 import {
   MAX_HISTORY_NODE_CHARS,
   type FetchedMessage,
@@ -15,9 +27,18 @@ import {
 } from "../application/context-compression/archive-core";
 import type { SessionApi } from "../plugin/session-api";
 
-const ALL_FLAGGED_MIN_TOKENS = 5_000;
+// Bug 2 (2026-12-17 report): the allFlagged floor IS the digest's flag
+// threshold — one shared constant, so "one allFlagged call when flagged"
+// can always satisfy a digest flag. (Was 5,000 while the digest flagged at
+// 500: every call answered "no messages above the floor".)
+const ALL_FLAGGED_MIN_TOKENS = MEDIUM_PRIORITY_TOKENS;
 const ALL_FLAGGED_MAX = 10;
 const AUTO_DESC_CHARS = 200;
+// Terse receipt (Bug 6): show a few entries inline, point at the registry
+// for the rest — the old receipt listed every entry with a 200-char
+// description (~2,400 tok for a 24-message batch) and was immediately
+// re-flagged as the largest message to compress.
+const RECEIPT_ENTRIES_SHOWN = 3;
 
 export function createContextCompressTool(store: MemoryStore, session: SessionApi, config: MemConfig, toast?: ToastService) {
   const t = tool({
@@ -28,6 +49,8 @@ export function createContextCompressTool(store: MemoryStore, session: SessionAp
       messageId: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.messageId),
       messageIds: tool.schema.array(tool.schema.string()).optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.messageIds),
       allFlagged: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.allFlagged),
+      pause: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.pause),
+      resume: tool.schema.boolean().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.resume),
       range: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.range),
       fromTime: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.fromTime),
       toTime: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.archivecontext.args.toTime),
@@ -42,6 +65,27 @@ export function createContextCompressTool(store: MemoryStore, session: SessionAp
       const sessionId = toolCtx.sessionID;
       if (!sessionId) {
         return "No session ID available — run within a session.";
+      }
+
+      // Bug 7 (2026-12-17 report): the user said "Stop archiving!" and the
+      // digest had no channel to see it — ~15 turns were consumed by archive
+      // bookkeeping. A session-level pause silences the digest's flag lines
+      // (the pressure dashboard stays); config contextCompression.
+      // archivingPaused is the global kill-switch that also starts sessions
+      // paused.
+      if (args.pause && args.resume) {
+        return "Error: pass pause or resume, not both.";
+      }
+      const pauseState = getCompressState(sessionId);
+      if (args.pause) {
+        pauseState.archivingPaused = true;
+        return 'Archiving nudges paused for this session — the digest now shows context pressure only. Resume with archivecontext(resume:true).';
+      }
+      if (args.resume) {
+        pauseState.archivingPaused = false;
+        pauseState.nudgesSinceArchive = 0;
+        pauseState.suppressedNudges = 0;
+        return "Archiving nudges resumed for this session.";
       }
 
       await rebuildCompressState(store, sessionId);
@@ -74,11 +118,17 @@ export function createContextCompressTool(store: MemoryStore, session: SessionAp
           if (!id || skipIds.has(id)) continue;
           const role = m.role;
           if (role !== "user" && role !== "assistant") continue;
-          const real = realMessageTokens(m as unknown as SizableMessage);
-          const tokens = real !== null ? real : estimateMessageTokens(m as unknown as SizableMessage);
-          if (tokens < ALL_FLAGGED_MIN_TOKENS) continue;
           const text = m.parts?.map((p) => partPayloadText(p as Parameters<typeof partPayloadText>[0])).filter(Boolean).join(" ").trim() ?? "";
           if (!text) continue;
+          // P2: protected content (checkpoint) is never a candidate — the
+          // digest excludes it too, so the bulk call must agree with the
+          // flag list it is supposed to satisfy (Bug 2 alignment).
+          if (isProtectedMessage(text)) continue;
+          // Bug 6: receipts are bookkeeping — never bulk-archive the receipt
+          // reporting the previous archive (feedback loop).
+          if (isArchiveReceipt(text)) continue;
+          const tokens = messageTokens(m as unknown as SizableMessage);
+          if (tokens < ALL_FLAGGED_MIN_TOKENS) continue;
           flagged.push({
             messageId: id,
             tokens,
@@ -153,7 +203,7 @@ export function createContextCompressTool(store: MemoryStore, session: SessionAp
           if (pattern && !textForFilter.includes(pattern)) continue;
           const descText = textForFilter || (() => {
             const tok = (() => {
-              try { const r = realMessageTokens(msg as unknown as SizableMessage); return r !== null ? `${r.toLocaleString()} tok` : ""; } catch { return ""; }
+              try { const t = messageTokens(msg as unknown as SizableMessage); return t > 0 ? `${t.toLocaleString()} tok` : ""; } catch { return ""; }
             })();
             return tok ? `(${tok} ${role})` : `(${role} message)`;
           })();
@@ -215,7 +265,13 @@ export function createContextCompressTool(store: MemoryStore, session: SessionAp
       for (const target of targets) {
         const msg = byId.get(target.messageId);
         if (!msg) {
-          skipped.push(`${target.messageId} (unknown)`);
+          // Bug 1 (2026-12-17 report): "unknown" was ambiguous and the digest
+          // kept re-flagging the same unresolvable id (~15 wasted retry
+          // turns). Record it so the digest stops flagging it, and say why.
+          // Guard: never poison the cache when the view itself came back
+          // empty (session.context failure would make EVERY id "unknown").
+          if (messages.length > 0) markUnknownId(sessionId, target.messageId);
+          skipped.push(`${target.messageId} (not in model view — pruned or below the compaction tail)`);
           continue;
         }
         if (state.blocks.has(target.messageId)) {
@@ -258,7 +314,15 @@ export function createContextCompressTool(store: MemoryStore, session: SessionAp
 
       const totalProcessed = done.length + deleted.length;
       if (totalProcessed === 0) {
-        return `No messages processed. Skipped: ${skipped.join(", ") || "none"}.`;
+        const skipNote = skipped.join(", ") || "none";
+        // Bug 1: explain the all-unknown case instead of a bare id list —
+        // opencode's auto-compaction drops pre-tail messages from the model
+        // view, so flagged ids can become unresolvable between the nudge and
+        // the call. Such ids no longer consume context: re-list the live set.
+        if (skipped.length > 0 && skipped.every((s) => s.includes("not in model view"))) {
+          return `No messages processed — ${skipped.length} id(s) are no longer in the model view (opencode auto-compaction drops messages before the last tail; they no longer consume context):\n${skipNote}\nRe-list live ids with memory_session_messages, then archive those.`;
+        }
+        return `No messages processed. Skipped: ${skipNote}.`;
       }
 
       if (toast?.isEnabled && (done.length > 0 || deleted.length > 0)) {
@@ -297,25 +361,26 @@ export function createContextCompressTool(store: MemoryStore, session: SessionAp
 
       const lines: string[] = [];
       if (done.length > 0) {
-        lines.push(`## Archived ${done.length} message(s) to context history`);
-        lines.push(`Topic: ${topic}`);
-        lines.push("");
-        lines.push("Pruned messages will be replaced by compact placeholders with [message <id>] refs.");
-        lines.push("Full originals are archived and retrievable via memory(mode=\"fetch\", label=...) or the registry:");
-        lines.push(`- Registry: contexthistory:index:${sessionId}`);
-        for (const p of perMsg) {
+        // Terse receipt (Bug 6, 2026-12-17 report): the raw tool return used
+        // to list every entry with a 200-char description (~2,400 tok for a
+        // 24-message batch) and was immediately re-flagged as the largest
+        // message to compress — archiving it then produced another receipt.
+        // Count + savings + a few entries + the registry pointer; the rest
+        // lives in the registry (and the ▣ chat wrapper shows all entries).
+        const savedTok = Math.max(1, Math.round(removedChars / 4));
+        lines.push(`## Archived ${done.length} message(s) (−${savedTok.toLocaleString()} tok) → context history`);
+        lines.push(`Topic: ${topic} | Registry: contexthistory:index:${sessionId}`);
+        const shown = perMsg.slice(0, RECEIPT_ENTRIES_SHOWN);
+        for (const p of shown) {
           lines.push(`- [${p.msgRef}] "${p.description}" → ${p.nodeLabel}`);
         }
-        lines.push("");
-        lines.push(`Use memory(mode="fetch", label="contexthistory:index:${sessionId}") to list all archived messages for this session.`);
+        if (perMsg.length > shown.length) {
+          lines.push(`+${perMsg.length - shown.length} more → memory(mode="fetch", label="contexthistory:index:${sessionId}")`);
+        }
       }
       if (deleted.length > 0) {
         if (lines.length > 0) lines.push("");
-        lines.push(`## Deleted ${deleted.length} message(s) permanently (no backup)`);
-        lines.push(`Topic: ${topic}`);
-        lines.push("");
-        lines.push("These messages have been PERMANENTLY REMOVED and cannot be recovered.");
-        lines.push(`Deleted message IDs: ${deleted.join(", ")}`);
+        lines.push(`## Deleted ${deleted.length} message(s): ${deleted.join(", ")} — PERMANENTLY REMOVED, no backup, cannot be recovered.`);
       }
       if (skipped.length > 0) {
         lines.push("");

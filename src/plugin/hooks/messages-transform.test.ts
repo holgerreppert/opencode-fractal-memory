@@ -173,6 +173,63 @@ describe("createMessagesTransformHandler", () => {
     expect(injected!.parts[0]!.text).not.toContain("test:memory-2");
   });
 
+  test("Bug 4: usefulness floor excludes downvoted (usefulness <= 0) nodes", async () => {
+    // node-1: importance 0.95 (would pass every other gate) but downvoted to 0.
+    const store = {
+      drilldownQuery: async () => [
+        {
+          node: {
+            id: "node-hated", label: "coresuite-wartungsbericht-api-fields",
+            content: "Repeatedly downvoted node that must never be injected again.",
+            type: "note", importance: 0.95, usefulnessScore: 0,
+          },
+          score: 0.99,
+        },
+        {
+          node: {
+            id: "node-ok", label: "test:memory-ok",
+            content: "A healthy node with useful context information.",
+            type: "note", importance: 0.8, usefulnessScore: 3,
+          },
+          score: 0.9,
+        },
+      ],
+    } as unknown as MemoryStore;
+    const config = makeConfig();
+    const handler = createMessagesTransformHandler(store, config, { value: "ses-usefulness" });
+    const output = {
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        { role: "user", parts: [{ type: "text", text: "tell me about test memory" }] },
+      ],
+    };
+    await handler["messages"]!({ sessionID: "ses_usefulness", messages: output.messages });
+    const injected = output.messages.find(m => m.parts[0]?.text?.includes("<memory_context>"));
+    expect(injected).toBeDefined();
+    expect(injected!.parts[0]!.text).toContain("test:memory-ok");
+    expect(injected!.parts[0]!.text).not.toContain("coresuite-wartungsbericht-api-fields");
+  });
+
+  test("Bug 5: rate-invite carries node IDs, not just labels", async () => {
+    const store = makeMockStore();
+    const config = makeConfig();
+    const handler = createMessagesTransformHandler(store, config, { value: "ses-invite" });
+    const output = {
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        { role: "user", parts: [{ type: "text", text: "tell me about test memory" }] },
+      ],
+    };
+    await handler["messages"]!({ sessionID: "ses_invite", messages: output.messages });
+    const injected = output.messages.find(m => m.parts[0]?.text?.includes("<memory_context>"));
+    expect(injected).toBeDefined();
+    const text = injected!.parts[0]!.text!;
+    expect(text).toContain('learn(mode="rate", id="<node-id>"');
+    expect(text).toContain('id="node-1" (test:memory-1)');
+  });
+
   test("dedups per session: a node injected once is not re-injected the same session", async () => {
     const store = makeMockStore();
     const config = makeConfig();

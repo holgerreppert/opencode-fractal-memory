@@ -239,6 +239,10 @@ export interface MemConfig {
     historyTtlDays: number;
     nudgePressureThreshold: number;
     notificationMode: "off" | "chat" | "toast";
+    /** Bug 7 (2026-12-17): default pause for digest archive flag lines —
+     * sessions start paused when true; archivecontext(resume:true) re-enables
+     * per session. The pressure dashboard stays either way. */
+    archivingPaused: boolean;
     autoArchive: {
       enabled: boolean;
       minTokens: number;
@@ -663,6 +667,7 @@ const DEFAULT_CONFIG: MemConfig = {
     historyTtlDays: 30,
     nudgePressureThreshold: 0.6,
     notificationMode: "chat",
+    archivingPaused: false,
     autoArchive: {
       enabled: true,
       minTokens: 5000,
@@ -747,6 +752,10 @@ const ContextCompressionSchema = z.object({
   historyTtlDays: z.number().positive().int().default(30),
   nudgePressureThreshold: z.number().min(0).max(1).default(0.6),
   notificationMode: z.enum(["off", "chat", "toast"]).default("chat"),
+  // Bug 7 (2026-12-17): global default pause for the digest's archive flag
+  // lines ("Stop archiving!" had no channel). Per-session pause/resume via
+  // archivecontext(args) overrides; the dashboard line is never suppressed.
+  archivingPaused: z.boolean().default(false),
   // P1 policy auto-archive (archive-noise reduction): deterministic round-end
   // archiving — old + big + non-protected messages, biggest-first, capped.
   autoArchive: z.object({

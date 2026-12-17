@@ -21,3 +21,24 @@ export function isProtectedMessage(text: string): boolean {
   const lower = text.toLowerCase();
   return PROTECTED_CONTENT_MARKERS.some((m) => lower.includes(m));
 }
+
+// Bug 6 of the 2026-12-17 report: archive receipts create the bloat they
+// report — a ~2,400-tok receipt got flagged as "largest to compress" right
+// after it was produced, so archiving it produced another receipt (feedback
+// loop). Receipts are bookkeeping, not conversation: they still count toward
+// pressure (they do occupy context) but are never flagged as candidates.
+// Detection is content-based so it works in the transform view and the tool.
+
+export function isArchiveReceipt(text: string): boolean {
+  if (!text) return false;
+  const lower = text.toLowerCase();
+  // Synthetic toast wrapper or an all-skip/no-op receipt — always bookkeeping.
+  if (lower.includes("▣ archivecontext")) return true;
+  if (lower.includes("no messages processed")) return true;
+  if (lower.includes("allflagged: no messages above the")) return true;
+  // Real archive receipt: header AND a context-history pointer. Assistant
+  // text merely quoting "## Archived" without a pointer stays flaggable.
+  const header = lower.includes("## archived ") || lower.includes("## deleted ");
+  const pointer = lower.includes("contexthistory:") || lower.includes("context history");
+  return header && pointer;
+}

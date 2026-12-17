@@ -39,9 +39,11 @@ the single source of truth; this file is the decision layer).
 
 ## Archiving — the short version
 
-- **How:** one `archivecontext(allFlagged:true)` call when flagged, or
-  `messageIds=[…]` for specific ids. Originals are saved to
-  `contexthistory` nodes; recoverable via `memory mode=fetch`.
+- **How:** one `archivecontext(allFlagged:true)` call when flagged (floor
+  is 500 tok — the same threshold the digest flags at, so every flagged id
+  is picked up), or `messageIds=[…]` for specific ids. Originals are saved
+  to `contexthistory` nodes; recover one message with
+  `memory_fetch(label="contexthistory:ses_…:N", slice="m0413")`.
 - **When:** natural breaks (task done, context >60%), completed
   investigations, obsolete/superseded context.
 - **When NOT:** mid-task (the live tail is protected anyway — last 6

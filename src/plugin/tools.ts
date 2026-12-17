@@ -61,6 +61,7 @@ export function createToolMap(
     args: {
       label: tool.schema.string().describe(TOOL_INSTRUCTIONS.memory_fetch.args.label),
       scope: tool.schema.enum(["global", "project", "all"]).optional().describe(TOOL_INSTRUCTIONS.memory_fetch.args.scope),
+      slice: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.memory_fetch.args.slice),
     },
     async execute(args, ctx) {
       return (memoryTool as unknown as { execute: (a: unknown, c: unknown) => Promise<string> }).execute({ ...args, mode: "fetch" }, ctx);

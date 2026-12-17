@@ -3,12 +3,11 @@ import type { MemConfig } from "../../infrastructure/config/config";
 import { injectionMarker, recordInjection } from "../../application/injection-visibility";
 import { memLog } from "../../logging";
 import type { MessagesEvent, PluginHooks } from "./types";
-import { getCompressState, rebuildCompressState, markDeadCompressEntries } from "../../application/context-compression/state";
-import { estimateMessageTokens, realMessageTokens, type SizableMessage } from "../../application/context-compression/message-size";
-import { isProtectedMessage } from "../../application/context-compression/protected";
+import { getCompressState, rebuildCompressState, markDeadCompressEntries, isUnknownId } from "../../application/context-compression/state";
+import { messageTokens, estimateMessageTokens, realMessageTokens, type SizableMessage } from "../../application/context-compression/message-size";
+import { isProtectedMessage, isArchiveReceipt } from "../../application/context-compression/protected";
+import { HIGH_PRIORITY_TOKENS, MEDIUM_PRIORITY_TOKENS, NUDGE_MAX_CONSECUTIVE } from "../../application/context-compression/thresholds";
 
-const HIGH_PRIORITY_TOKENS = 5000;
-const MEDIUM_PRIORITY_TOKENS = 500;
 const CONTEXT_LIMIT_TOKENS = 128000;
 
 type TransformMessage = {
@@ -152,27 +151,47 @@ function buildNudgeLine(
   store?: MemoryStore,
   sessionId?: string,
   registryCitation?: { count: number; label: string } | null,
+  configPaused?: boolean,
 ): string | null {
+  const state = sessionId ? getCompressState(sessionId) : null;
   const high: string[] = [];
   const medium: string[] = [];
   let totalTokens = 0;
   let largest: { id: string; tokens: number } | null = null;
+  // Bug 3 (2026-12-17 report): the header must be coherent — "largest" shows
+  // the biggest ARCHIVABLE message when candidates exist, else the biggest
+  // overall. It used to name the protected checkpoint (~25k tok) as "largest"
+  // while listing 0 candidates, which read as a bug to the user.
+  let largestFlagged: { id: string; tokens: number } | null = null;
   for (const msg of messages) {
     const id = msg.id;
     if (!id || compressed.has(id)) continue;
     const role = msg.role;
     if (role !== "user" && role !== "assistant") continue;
-    const real = realMessageTokens(msg as SizableMessage);
-    const tokens = real !== null ? real : estimateMessageTokens(msg as SizableMessage);
+    // Bug 1: ids archivecontext already answered "unknown" are never
+    // re-flagged — one unresolvable id used to burn ~15 retry turns.
+    if (sessionId && isUnknownId(sessionId, id)) continue;
+    // ONE tokenizer (Bug 3): the same number the tool floors and
+    // memory_session_messages report — no more real/est divergence.
+    const tokens = messageTokens(msg as SizableMessage);
     if (tokens <= 0) continue;
     totalTokens += tokens;
-    if (!largest || tokens > largest.tokens) largest = { id, tokens };
-    // P2: protected content (checkpoint blocks) still counts toward pressure
-    // but is NEVER flagged as an archive candidate — flagging the one message
-    // that must never be archived made every nudge half-invalid.
     const text = msg.parts?.find((p) => p.type === "text")?.text;
-    if (typeof text === "string" && isProtectedMessage(text)) continue;
-    const tag = real !== null ? "real" : "est";
+    // P2: protected content (checkpoint) still counts toward pressure but is
+    // NEVER a candidate. Bug 6: archive receipts are bookkeeping — they count
+    // too, but flagging them re-flagged the receipt we just produced.
+    const flaggable =
+      !(typeof text === "string" && (isProtectedMessage(text) || isArchiveReceipt(text)));
+    if (flaggable && (!largestFlagged || tokens > largestFlagged.tokens)) {
+      largestFlagged = { id, tokens };
+    }
+    if (!largest || tokens > largest.tokens) largest = { id, tokens };
+    if (!flaggable) continue;
+    // Tag shows which measurement won (max rule) — keeps the line honest
+    // without letting the two numbers diverge across digest vs tool.
+    const est = estimateMessageTokens(msg as SizableMessage);
+    const real = realMessageTokens(msg as SizableMessage) ?? 0;
+    const tag = real > est ? "real" : "est";
     if (tokens >= HIGH_PRIORITY_TOKENS) {
       high.push(`[message ${id}] (~${tokens.toLocaleString()} tok, ${tag})`);
     } else if (tokens >= MEDIUM_PRIORITY_TOKENS) {
@@ -182,7 +201,27 @@ function buildNudgeLine(
   if (totalTokens <= 0) return null;
   const pressurePct = Math.round((totalTokens / CONTEXT_LIMIT_TOKENS) * 100);
   const underPressure = totalTokens / CONTEXT_LIMIT_TOKENS >= pressureThreshold;
-  const largestStr = largest ? `${largest.id} (${largest.tokens.toLocaleString()} tok)` : "—";
+  const largestShown = largestFlagged ?? largest;
+  const largestStr = largestShown ? `${largestShown.id} (${largestShown.tokens.toLocaleString()} tok)` : "—";
+  // Bug 7 (2026-12-17 report): "Stop archiving!" had no channel — the digest
+  // kept nudging for ~15 turns. When paused (or the consecutive-nudge budget
+  // is exhausted) the dashboard stays (proprioception is still useful) but
+  // the HIGH/MEDIUM flag lines and the archive instruction go quiet.
+  const hasFlags = high.length > 0 || medium.length > 0;
+  const budgetLeft = !state || state.nudgesSinceArchive < NUDGE_MAX_CONSECUTIVE;
+  // Pause = per-session flag (archivecontext pause/resume) OR the config
+  // default — either one silences the flag lines; the dashboard stays.
+  const paused = Boolean(configPaused) || Boolean(state?.archivingPaused);
+  const flagsShown = hasFlags && !paused && budgetLeft;
+  if (state && hasFlags && flagsShown) state.nudgesSinceArchive++;
+  if (state && !flagsShown && hasFlags) state.suppressedNudges++;
+  // After NUDGE_MAX_CONSECUTIVE suppressed nudges, allow one more attempt
+  // (the situation may have changed — e.g. the user unpaused via resume,
+  // which already resets the counters).
+  if (state && !flagsShown && hasFlags && state.suppressedNudges >= NUDGE_MAX_CONSECUTIVE) {
+    state.nudgesSinceArchive = 0;
+    state.suppressedNudges = 0;
+  }
   // P3: the durable citation prefers the DB registry count over the
   // in-memory count — after opencode compaction the in-memory state loses
   // dead entries, which used to make "archived N" drop to 0 exactly when the
@@ -197,18 +236,20 @@ function buildNudgeLine(
     void store.recordContextPressure({ sessionId, pressurePct, totalTokens, archivedCount }).catch(() => null);
   }
   // Always-on proprioception: even with no candidates, the one-line dashboard
-  // is injected every turn (deduped when unchanged).
-  const nudgeKey = `${dashboard}|${high.join(",")}|${medium.join(",")}|${underPressure ? "IMP" : ""}`;
+  // is injected every turn (deduped when unchanged). Bug 7: the nudge key
+  // still includes the flag lists so unpausing/budget-reset re-emits flags
+  // even when the dashboard line itself is unchanged.
+  const nudgeKey = `${dashboard}|${flagsShown ? high.join(",") + "|" + medium.join(",") : "paused"}|${underPressure ? "IMP" : ""}`;
   if (nudgeSeen.has(nudgeKey)) return null;
   nudgeSeen.add(nudgeKey);
   const lines = [dashboard];
-  if (high.length > 0) {
+  if (flagsShown && high.length > 0) {
     lines.push(`  HIGH priority (archive these with archivecontext): ${high.join(", ")}`);
   }
-  if (medium.length > 0) {
+  if (flagsShown && medium.length > 0) {
     lines.push(`  MEDIUM priority: ${medium.join(", ")}`);
   }
-  if (high.length > 0 || medium.length > 0) {
+  if (flagsShown && (high.length > 0 || medium.length > 0)) {
     // P5 (archive-noise reduction): ONE compact instruction line instead of
     // the old 2-line id-usage explainer + pressure paragraph — the tool
     // description already documents selectors, and old/nudge ids going
@@ -292,7 +333,7 @@ export function createContextCompressTransformHandler(
       // compaction has summarized the in-conversation pointers away.
       let registryCitation: { count: number; label: string } | null = null;
       registryCitation = await readRegistryCitation(store, sessionId);
-      const nudge = buildNudgeLine(pruned, compressedIds, nudgeSeen, ccConfig?.nudgePressureThreshold ?? 0.6, state.blocks.size, store, sessionId, registryCitation);
+      const nudge = buildNudgeLine(pruned, compressedIds, nudgeSeen, ccConfig?.nudgePressureThreshold ?? 0.6, state.blocks.size, store, sessionId, registryCitation, ccConfig?.archivingPaused ?? false);
       if (nudge) {
         const lastUserIdx = [...pruned].reverse().findIndex((m) => m.role === "user");
         if (lastUserIdx >= 0) {
