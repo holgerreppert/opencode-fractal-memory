@@ -120,7 +120,13 @@ export function createEventHandler(
       try {
         const { generateEmbedding } = await import("../../infrastructure/llm/embeddings");
         const embed = async (text: string) => generateEmbedding(text);
-        const adapted = await adaptBeta(store, { maxRevisions: 2, costWeight: 0.1, parallelismWeight: 0.05 });
+        const adapted = await adaptBeta(store, {
+          maxRevisions: 2,
+          costWeight: 0.1,
+          parallelismWeight: 0.05,
+          shrinkageN0: config.dreamRsi?.shrinkageN0 ?? 8,
+          holdoutSplit: config.dreamRsi?.holdoutSplit ?? true,
+        });
         const replayResult = await replaySessionQueries(
           store, embed, sessionId, adapted.config,
         );

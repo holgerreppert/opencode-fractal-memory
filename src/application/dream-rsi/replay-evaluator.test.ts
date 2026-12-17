@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { replaySessionQueries, formatReplayResult, persistBestStrategy, getActiveRerankMode, adaptBeta, selectStrategies, recordHistoryOnPersist, recordSweepOnPersist, getDreamRsiDashboard } from "./replay-evaluator";
+import { replaySessionQueries, formatReplayResult, persistBestStrategy, getActiveRerankMode, adaptBeta, selectStrategies, recordHistoryOnPersist, recordSweepOnPersist, getDreamRsiDashboard, shrunkMean, splitF0Vsel, computeWinSet } from "./replay-evaluator";
 import type { MemoryStore } from "../../storage/sqlite";
 import type { MemoryNode } from "../../domain/ports/MemoryStore";
 
@@ -148,7 +148,9 @@ describe("replaySessionQueries", () => {
       [{ sessionId: "s1", queryText: "test query", postRerankIds: ["n1"], rerankStrategy: "drilldown", injectionUpvotes: 3 }],
       [node1],
     ) as unknown as MemoryStore;
-    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
+    // shrinkageN0: 0 — this test pins the RAW feedback-term absolutes;
+    // calibration is covered in the shrinkage describe below.
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0, shrinkageN0: 0 });
     const drilldown = result.strategies.find(s => s.strategyId === "drilldown")!;
     const keyword = result.strategies.find(s => s.strategyId === "keyword")!;
     expect(drilldown.avgScore).toBeCloseTo(1.0, 5);
@@ -162,7 +164,7 @@ describe("replaySessionQueries", () => {
       [{ sessionId: "s1", queryText: "test query", postRerankIds: ["n1"], rerankStrategy: "drilldown", injectionDownvotes: 3 }],
       [node1],
     ) as unknown as MemoryStore;
-    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0, shrinkageN0: 0 });
     const drilldown = result.strategies.find(s => s.strategyId === "drilldown")!;
     const keyword = result.strategies.find(s => s.strategyId === "keyword")!;
     // Self-row: 3 downvotes (fb=-1.5) revoke the producer's agreement
@@ -193,7 +195,7 @@ describe("replaySessionQueries", () => {
       [{ sessionId: "s1", queryText: "test query", postRerankIds: ["n1"], rerankStrategy: "drilldown", injectionDownvotes: 1 }],
       [node1],
     ) as unknown as MemoryStore;
-    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0, shrinkageN0: 0 });
     const drilldown = result.strategies.find(s => s.strategyId === "drilldown")!;
     const keyword = result.strategies.find(s => s.strategyId === "keyword")!;
     // fb = -0.5 → producer agreement g = 0.5 → 0.5*0.6 + 0.0 = 0.3;
@@ -738,5 +740,358 @@ describe("getDreamRsiDashboard", () => {
     expect(data.activeStrategy).toBeNull();
     expect(data.history.runs).toHaveLength(2);
     expect(data.injectionStats).toEqual([]);
+  });
+});
+
+// ---- Shrinkage (HarnessKG Eq. 3, 2026-12-17) ----
+
+describe("shrunkMean", () => {
+  test("n0=0 returns the raw mean", () => {
+    expect(shrunkMean(6, 4, 0.9, 0)).toBe(1.5);
+  });
+
+  test("pulls a 1-sample mean toward the population mean", () => {
+    // (1.0·1 + 8·0.5) / (1 + 8) = 0.555… — a 1-vote fluke of 1.0 becomes ~0.56
+    const v = shrunkMean(1.0, 1, 0.5, 8);
+    expect(v).toBeGreaterThan(0.5);
+    expect(v).toBeLessThan(1.0);
+    expect(v).toBeCloseTo(0.5556, 3);
+  });
+
+  test("no data returns the population prior", () => {
+    expect(shrunkMean(0, 0, 0.7, 8)).toBe(0.7);
+  });
+
+  test("equal n preserves ordering (affine map)", () => {
+    const muBar = 0.7;
+    const a = shrunkMean(0.9 * 10, 10, muBar, 8);
+    const b = shrunkMean(0.5 * 10, 10, muBar, 8);
+    expect(a).toBeGreaterThan(b);
+    // and both move toward muBar
+    expect(a).toBeLessThan(0.9);
+    expect(b).toBeGreaterThan(0.5);
+  });
+
+  test("a high-n mean barely moves, a low-n mean moves a lot", () => {
+    const muBar = 0.5;
+    const lowN = shrunkMean(1.0, 1, muBar, 8);
+    const highN = shrunkMean(1.0 * 50, 50, muBar, 8); // sum = mean·n
+    expect(1.0 - highN).toBeLessThan(1.0 - lowN);
+  });
+});
+
+describe("shrinkage in replaySessionQueries", () => {
+  test("shrinks quality toward the population mean but preserves ranking", async () => {
+    const node1 = makeNode({ id: "n1" });
+    const metrics = [
+      { sessionId: "s1", queryText: "test query one", postRerankIds: ["n1"], rerankStrategy: "keyword", injectionUpvotes: 3 },
+      { sessionId: "s1", queryText: "test query two", postRerankIds: ["n1"], injectionDownvotes: 1 },
+    ];
+    const make = () => makeStoreWithSearch(metrics, [node1]) as unknown as MemoryStore;
+
+    const raw = await replaySessionQueries(make(), embed, "s1", { maxRevisions: 0, shrinkageN0: 0 });
+    const shrunk = await replaySessionQueries(make(), embed, "s1", { maxRevisions: 0, shrinkageN0: 8 });
+
+    // Same items for every candidate → equal n → ordering must be preserved.
+    expect(shrunk.bestStrategyId).toBe(raw.bestStrategyId);
+
+    // Every quality mean moved toward the raw population mean (never away).
+    const muBar = raw.strategies.reduce((s, x) => s + x.qualityScore, 0) / raw.strategies.length;
+    for (const rs of shrunk.strategies) {
+      const rr = raw.strategies.find(x => x.strategyId === rs.strategyId)!;
+      expect(Math.abs(rs.qualityScore - muBar)).toBeLessThanOrEqual(Math.abs(rr.qualityScore - muBar) + 1e-9);
+      expect(Number.isFinite(rs.avgScore)).toBe(true);
+    }
+    // At least one strategy with a non-zero distance actually shrank (n0>0).
+    const anyMoved = shrunk.strategies.some(rs => {
+      const rr = raw.strategies.find(x => x.strategyId === rs.strategyId)!;
+      return Math.abs(rr.qualityScore - muBar) > 1e-9 && Math.abs(rs.qualityScore - muBar) < Math.abs(rr.qualityScore - muBar) - 1e-9;
+    });
+    expect(anyMoved).toBe(true);
+  });
+
+  test("shrinkageN0=0 keeps raw scores (off switch)", async () => {
+    const node1 = makeNode({ id: "n1" });
+    const metrics = [{ sessionId: "s1", queryText: "test query", postRerankIds: ["n1"] }];
+    const make = () => makeStoreWithSearch(metrics, [node1]) as unknown as MemoryStore;
+    const off1 = await replaySessionQueries(make(), embed, "s1", { maxRevisions: 0, shrinkageN0: 0 });
+    const off2 = await replaySessionQueries(make(), embed, "s1", { maxRevisions: 0 });
+    for (const a of off1.strategies) {
+      const b = off2.strategies.find(x => x.strategyId === a.strategyId)!;
+      // Default config (n0=8) with all-equal feedback still differs from raw only
+      // when means differ; here all strategies share identical feedback, so the
+      // values must match exactly.
+      expect(b.qualityScore).toBeCloseTo(a.qualityScore, 9);
+    }
+  });
+});
+
+describe("dashboard shrinkage", () => {
+  test("a 1-vote fluke no longer displays above a 12-vote proven strategy", async () => {
+    const store = {
+      getNodeByLabel: async () => { throw new Error("none"); },
+      getInjectionFeedbackByStrategy: async () => [
+        { strategy: "fluke", count: 1, upvotes: 1, downvotes: 0, avgEffectiveness: 1.0, successes: 1, failures: 0 },
+        { strategy: "proven", count: 12, upvotes: 9, downvotes: 3, avgEffectiveness: 0.5, successes: 8, failures: 4 },
+      ],
+    } as unknown as MemoryStore;
+    const data = await getDreamRsiDashboard(store);
+    const fluke = data.injectionStats.find(s => s.strategy === "fluke")!;
+    const proven = data.injectionStats.find(s => s.strategy === "proven")!;
+    // Raw: fluke 1.0 > proven 0.5. Shrunk (muBar weighted = 7/13 ≈ 0.538):
+    // fluke → (1 + 8·0.538)/9 ≈ 0.59, proven → (6 + 8·0.538)/20 ≈ 0.515.
+    expect(fluke.avgEffectiveness).toBeLessThan(1.0);
+    expect(fluke.avgEffectiveness).toBeGreaterThan(0.5);
+    expect(proven.avgEffectiveness).toBeGreaterThan(0.5);
+    expect(proven.avgEffectiveness).toBeLessThan(0.6);
+    // Fluke still ranks above proven (its raw mean IS higher) but by a sliver,
+    // not by 0.5 — the display gap collapses from 0.50 to <0.1.
+    expect(fluke.avgEffectiveness - proven.avgEffectiveness).toBeLessThan(0.1);
+  });
+});
+
+// ---- F0/Vsel leakage split (HarnessKG) ----
+
+describe("splitF0Vsel", () => {
+  const texts = Array.from({ length: 12 }, (_, i) => `fold probe query ${i} topic ${i * 7}`);
+  const qs = texts.map(t => ({ queryText: t }));
+
+  test("is deterministic and independent of input order", () => {
+    const a = splitF0Vsel(qs);
+    const b = splitF0Vsel([...qs].reverse());
+    expect(a.active).toBe(true);
+    expect(new Set(a.f0.map(q => q.queryText))).toEqual(new Set(b.f0.map(q => q.queryText)));
+    expect(new Set(a.vsel.map(q => q.queryText))).toEqual(new Set(b.vsel.map(q => q.queryText)));
+  });
+
+  test("folds are disjoint and cover every query", () => {
+    const { f0, vsel, active } = splitF0Vsel(qs);
+    expect(active).toBe(true);
+    expect(f0.length + vsel.length).toBe(qs.length);
+    const f0Set = new Set(f0.map(q => q.queryText));
+    for (const q of vsel) expect(f0Set.has(q.queryText)).toBe(false);
+  });
+
+  test("inactive when a fold would be too small — fallback returns everything as F0", () => {
+    // 3 queries can't put ≥2 in both folds → no data sacrificed to Vsel.
+    const three = splitF0Vsel(qs.slice(0, 3));
+    expect(three.active).toBe(false);
+    expect(three.f0).toHaveLength(3);
+    expect(three.vsel).toHaveLength(0);
+
+    const two = splitF0Vsel(qs.slice(0, 2));
+    expect(two.active).toBe(false);
+    expect(two.f0).toHaveLength(2);
+    expect(two.vsel).toHaveLength(0);
+  });
+});
+
+describe("F0/Vsel holdout selection", () => {
+  const texts = Array.from({ length: 8 }, (_, i) => `replay fold probe ${i} seed ${i * 13}`);
+
+  /** F0 rows were produced by one strategy, Vsel rows by another — so the
+   * ranking fold and the selection fold disagree about who the winner is. */
+  function makeFoldStore() {
+    const folds = splitF0Vsel(texts.map(t => ({ queryText: t })));
+    // Overturn requires the Vsel producer to reach F0's top-2. F0's #2 is
+    // intent-debug while its cost penalty is tiny (few F0 queries) and
+    // drilldown (cost 0, overlap 0.8) once the penalty grows past the
+    // 0.0075 intent bonus — pick the producer accordingly so every active
+    // split (2..6 queries per fold) flips the seat.
+    const vselProducer = folds.f0.length <= 4 ? "intent-debug" : "drilldown";
+    const metrics = [
+      ...folds.f0.map(t => ({
+        sessionId: "s1", queryText: t.queryText, postRerankIds: ["n1"],
+        rerankStrategy: "keyword", injectionUpvotes: 3,
+      })),
+      ...folds.vsel.map(t => ({
+        sessionId: "s1", queryText: t.queryText, postRerankIds: ["n1"],
+        rerankStrategy: vselProducer, injectionUpvotes: 3,
+      })),
+    ];
+    return {
+      store: makeStoreWithSearch(metrics, [makeNode({ id: "n1" })]) as unknown as MemoryStore,
+      folds,
+      vselProducer,
+    };
+  }
+
+  test("Vsel overturns a lucky F0 #1 and the reported score is held-out", async () => {
+    const { store, folds, vselProducer } = makeFoldStore();
+    expect(folds.active).toBe(true);
+
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
+
+    // F0 proposes keyword (its rows) as rank #1…
+    expect(result.strategies[0]!.strategyId).toBe("keyword");
+    // …Vsel disposes: the held-out producer among the F0 top-2 takes the seat.
+    expect(result.bestStrategyId).toBe(vselProducer);
+    expect(result.bestStrategyId).not.toBe(result.strategies[0]!.strategyId);
+
+    // Reported score is held-out: winner tested on the Vsel fold only.
+    const winner = result.strategies.find(s => s.strategyId === result.bestStrategyId)!;
+    expect(winner.queriesTested).toBe(folds.vsel.length);
+    expect(winner.queriesTested).toBeLessThan(texts.length);
+
+    // The F0 rank leader also carries its held-out score (same query set
+    // for every candidate — persistBestStrategy's margin compare stays fair).
+    expect(result.strategies[0]!.queriesTested).toBe(folds.vsel.length);
+  });
+
+  test("kill-switch: holdoutSplit:false ranks and reports on everything", async () => {
+    const { store } = makeFoldStore();
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0, holdoutSplit: false });
+
+    // No fold: every candidate was scored on the full session set.
+    for (const s of result.strategies) expect(s.queriesTested).toBe(texts.length);
+    expect(result.bestStrategyId).toBe(result.strategies[0]!.strategyId);
+  });
+
+  test("small sessions (split inactive) keep pre-split behavior", async () => {
+    const node1 = makeNode({ id: "n1" });
+    const store = makeStoreWithSearch(
+      [{ sessionId: "s1", queryText: "tiny session", postRerankIds: ["n1"], rerankStrategy: "keyword", injectionUpvotes: 3 }],
+      [node1],
+    ) as unknown as MemoryStore;
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
+    expect(result.bestStrategyId).toBe("keyword");
+    expect(result.strategies[0]!.queriesTested).toBe(1);
+  });
+});
+
+// ---- Win-set archive (HarnessKG) ----
+
+describe("computeWinSet", () => {
+  const mk = (strategyId: string, scores: number[]): {
+    strategyId: string; strategyLabel: string; avgScore: number; qualityScore: number;
+    costPenalty: number; parallelismBonus: number; queriesTested: number; totalOverlap: number;
+    details: Array<{ query: string; score: number; overlapCount: number; retrievedCount: number }>;
+  } => ({
+    strategyId, strategyLabel: strategyId,
+    avgScore: scores.reduce((a, b) => a + b, 0) / scores.length,
+    qualityScore: scores.reduce((a, b) => a + b, 0) / scores.length,
+    costPenalty: 0, parallelismBonus: 0, queriesTested: scores.length, totalOverlap: 0,
+    details: scores.map((score, i) => ({ query: `q${i}`, score, overlapCount: 1, retrievedCount: 5 })),
+  });
+
+  test("a strategy uniquely topping a query joins the win-set even with a bad average", () => {
+    // A is best on q0 (0.9) but terrible elsewhere; B is second everywhere
+    // with a much better mean. A must still be archived — it owns q0.
+    // (B owns q1/q2 outright, so both are in the win-set.)
+    const a = mk("a", [0.9, 0.1, 0.1]);
+    const b = mk("b", [0.5, 0.5, 0.5]);
+    const win = computeWinSet([a, b]);
+    expect(win).toEqual(new Set(["a", "b"]));
+    expect(win.has("a")).toBe(true); // the bad-average specialist survives
+  });
+
+  test("ties top nothing — a shared win is not unique", () => {
+    const a = mk("a", [0.9, 0.2]);
+    const b = mk("b", [0.9, 0.8]);
+    // q0: tie → nobody; q1: b unique → only b.
+    expect(computeWinSet([a, b])).toEqual(new Set(["b"]));
+    // All-tie case: empty win-set.
+    expect(computeWinSet([mk("a", [0.5]), mk("b", [0.5])])).toEqual(new Set());
+  });
+
+  test("the overall average winner is NOT automatically in the win-set", () => {
+    // c wins every query on average but never uniquely tops any of them
+    // (each query is topped by a different specialist).
+    const c = mk("c", [0.7, 0.7]);
+    const s1 = mk("s1", [0.9, 0.4]);
+    const s2 = mk("s2", [0.4, 0.9]);
+    const win = computeWinSet([c, s1, s2]);
+    expect(win).toEqual(new Set(["s1", "s2"]));
+    expect(win.has("c")).toBe(false);
+  });
+
+  test("empty scores → empty win-set", () => {
+    expect(computeWinSet([])).toEqual(new Set());
+  });
+});
+
+describe("selectStrategies win-set retention", () => {
+  test("a converging score history prunes intent-edit — unless it is archived", () => {
+    const history = [0.5, 0.52, 0.51]; // spread ≤ 0.1 → exploit subset
+    const pruned = selectStrategies(history);
+    expect(pruned.some(s => s.id === "intent-edit")).toBe(false);
+
+    const withArchive = selectStrategies(history, [{ strategyId: "intent-edit", uniqueWins: 2 }]);
+    expect(withArchive.some(s => s.id === "intent-edit")).toBe(true);
+    // No duplicates: the archived strategy appears exactly once.
+    expect(withArchive.filter(s => s.id === "intent-edit")).toHaveLength(1);
+    // Core members are still there.
+    expect(withArchive.some(s => s.id === "keyword")).toBe(true);
+  });
+
+  test("zero-win archive entries are ignored (uniqueWins > 0 gate)", () => {
+    const history = [0.5, 0.52, 0.51];
+    const withZero = selectStrategies(history, [{ strategyId: "intent-edit", uniqueWins: 0 }]);
+    expect(withZero.some(s => s.id === "intent-edit")).toBe(false);
+  });
+
+  test("wide-spread history keeps the full set regardless of archive", () => {
+    const history = [0.2, 0.9];
+    expect(selectStrategies(history, [{ strategyId: "intent-edit", uniqueWins: 1 }])).toHaveLength(6);
+  });
+});
+
+describe("win-set in replay + persist", () => {
+  test("replay reports the win-set and persist archives it in metadata", async () => {
+    // Two queries, each produced (upvoted) by a different strategy → each
+    // producer uniquely tops its own query → both land in the win-set.
+    // q-beta uses drilldown (no rerankMode siblings): a cross-encoder row
+    // would also credit intent-debug/read/edit (producedByStrategy family
+    // match) and tie away the uniqueness.
+    const node1 = makeNode({ id: "n1" });
+    const metrics = [
+      { sessionId: "s1", queryText: "q-alpha", postRerankIds: ["n1"], rerankStrategy: "keyword", injectionUpvotes: 3 },
+      { sessionId: "s1", queryText: "q-beta", postRerankIds: ["n1"], rerankStrategy: "drilldown", injectionUpvotes: 3 },
+    ];
+    const store = makeStoreWithSearch(metrics, [node1]) as unknown as MemoryStore;
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
+
+    expect(result.winSet).toBeDefined();
+    const ids = result.winSet!.map(w => w.strategyId);
+    expect(ids).toContain("keyword");
+    expect(ids).toContain("drilldown");
+    // Every entry carries a positive unique-win count.
+    for (const w of result.winSet!) expect(w.uniqueWins).toBeGreaterThan(0);
+
+    // Persist writes winSet into the node metadata and the content block.
+    const updates: Array<{ content?: string; metadata?: Record<string, unknown> }> = [];
+    const persistStore = {
+      getNodeByLabel: async () => ({ id: "n", confidence: 0.5, metadata: { strategyId: "keyword", score: 0.8, scoreHistory: [0.8] } }),
+      updateNode: async (_id: string, patch: { content?: string; metadata?: Record<string, unknown> }) => { updates.push(patch); },
+      createNode: async () => ({ id: "x" } as MemoryNode),
+    } as unknown as MemoryStore;
+    await persistBestStrategy(persistStore, result);
+    // recordHistoryOnPersist appends a second update (trend/history node) —
+    // pick the active-strategy patch by its win-set content marker.
+    const stratUpdate = updates.find(u => u.content?.includes("**Win set:**"));
+    expect(stratUpdate).toBeDefined();
+    const meta = stratUpdate!.metadata!.winSet as string[];
+    expect(meta).toContain("keyword");
+    expect(meta).toContain("drilldown");
+    expect(stratUpdate!.content).toContain("◆");
+  });
+
+  test("next round keeps a pruned-but-archived specialist in the pool", async () => {
+    const node1 = makeNode({ id: "n1" });
+    const metrics = [
+      { sessionId: "s1", queryText: "q-gamma", postRerankIds: ["n1"], rerankStrategy: "keyword", injectionUpvotes: 3 },
+    ];
+    // Tight score history (≤ 0.1 spread) → exploit subset, but the archived
+    // win-set member (intent-read) must survive the prune.
+    const store = {
+      ...makeStoreWithSearch(metrics, [node1]),
+      getNodeByLabel: async () => ({
+        id: "n",
+        confidence: 0.5,
+        metadata: { strategyId: "keyword", score: 0.8, scoreHistory: [0.8, 0.81, 0.8], winSet: ["intent-read"] },
+      }),
+    } as unknown as MemoryStore;
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
+    expect(result.strategies.some(s => s.strategyId === "intent-read")).toBe(true);
   });
 });

@@ -257,6 +257,8 @@ export interface MemConfig {
     switchMargin: number;
     applyToInjection: boolean;
     explorationRate: number;
+    shrinkageN0: number;
+    holdoutSplit: boolean;
   } | undefined;
   logLevel: "debug" | "info" | "warn" | "error";
 }
@@ -773,6 +775,15 @@ export const DreamRsiSchema = z.object({
   switchMargin: z.number().min(0).max(1).default(0.05),
   applyToInjection: z.boolean().default(true),
   explorationRate: z.number().min(0).max(1).default(0.2),
+  /** Shrinkage pseudo-count n0 (HarnessKG Eq. 3) for strategy score means —
+   * pulls low-sample means toward the population mean so 1-vote flukes can't
+   * dethrone proven strategies. 0 disables. */
+  shrinkageN0: z.number().min(0).default(8),
+  /** F0/Vsel leakage split (HarnessKG): fold session replay queries into
+   * F0 (rank/search guidance) and Vsel (held-out final selection + reported
+   * score) so the persisted winner score isn't a max over the ranking data.
+   * False restores the pre-split rank-and-report-on-everything behavior. */
+  holdoutSplit: z.boolean().default(true),
 });
 
 const MemConfigSchema = z.object({

@@ -57,12 +57,25 @@ export interface ReplayResult {
   /** How the revision loop ended: completed maxRevisions, converged on a
    *  score, or reverted because a revision scored below the previous one. */
   outcome?: "completed" | "converged" | "reverted";
+  /** Win-set archive (HarnessKG): strategies that were the UNIQUE per-query
+   * best on ≥1 query this round (held-out Vsel data when the F0/Vsel split
+   * is active). Persisted so the next round's candidate pool never prunes
+   * them — a mediocre-average specialist that owns a query type survives. */
+  winSet?: Array<{ strategyId: string; uniqueWins: number }>;
 }
 
 export interface ReplayConfig {
   maxRevisions: number;
   costWeight: number;
   parallelismWeight: number;
+  /** Shrinkage pseudo-count n0 (HarnessKG Eq. 3): quality means are pulled
+   * toward the population mean with strength n0 — a strategy with 1 lucky
+   * query can't dethrone one proven on 12. 0 disables shrinkage. */
+  shrinkageN0: number;
+  /** F0/Vsel leakage split (HarnessKG): fold session queries into F0
+   * (rank/search guidance) and Vsel (held-out final selection + the
+   * reported score). false = rank and report on everything (pre-split). */
+  holdoutSplit: boolean;
 }
 
 const DEFAULT_STRATEGIES: ReplayStrategy[] = [
@@ -78,11 +91,117 @@ const DEFAULT_REPLAY_CONFIG: ReplayConfig = {
   maxRevisions: 2,
   costWeight: 0.1,
   parallelismWeight: 0.05,
+  shrinkageN0: 8,
+  holdoutSplit: true,
 };
+
+/** How many F0-ranked candidates the held-out Vsel score picks among.
+ * 2 = F0 proposes its top-2, Vsel disposes — a lucky F0 #1 can be
+ * overturned, but Vsel noise can't shop the whole candidate pool. */
+const SELECTION_TOP_K = 2;
+
+/**
+ * Shrunk mean (HarnessKG Eq. 3): (sum + n0·μ̄) / (n + n0).
+ * Pulls a mean computed from n samples toward the population mean μ̄ with
+ * pseudo-count n0. With n=0 it returns μ̄ (no data → population prior); with
+ * n0=0 it is the raw mean. On equal n it is an affine map of the raw mean,
+ * so ordering among candidates scored on the same items is preserved — it
+ * only changes ordering across DIFFERENT n (the winner's-curse fix).
+ */
+export function shrunkMean(sum: number, n: number, muBar: number, n0: number): number {
+  if (n0 <= 0) return n > 0 ? sum / n : muBar;
+  return (sum + n0 * muBar) / (n + n0);
+}
+
+/** FNV-1a 32-bit — deterministic and stable across rounds, so a given query
+ * text always lands in the same fold even as new metrics arrive (required
+ * for cross-round score comparability: previousScore / scoreHistory). */
+function foldHash(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/**
+ * F0/Vsel leakage split (HarnessKG): deterministically fold the query set
+ * into F0 (search guidance) and Vsel (held-out selection). Inactive unless
+ * BOTH folds reach minFold queries — tiny sessions keep the pre-split
+ * rank-and-report-on-everything behavior (no data sacrificed, no test of
+ * the split possible on 1-3 queries).
+ */
+export function splitF0Vsel<T extends { queryText: string }>(
+  queries: T[],
+  minFold = 2,
+): { f0: T[]; vsel: T[]; active: boolean } {
+  const f0: T[] = [];
+  const vsel: T[] = [];
+  for (const q of queries) {
+    if (foldHash(q.queryText) & 1) vsel.push(q);
+    else f0.push(q);
+  }
+  const active = f0.length >= minFold && vsel.length >= minFold;
+  return active ? { f0, vsel, active } : { f0: queries, vsel: [], active: false };
+}
+
+/**
+ * Shrinkage (HarnessKG Eq. 3) applied to whichever score set is REPORTED:
+ * pull each quality mean toward the candidate-population mean with n0 = 8
+ * BEFORE ranking/selection. Equal n across candidates → affine map →
+ * ordering preserved; absolute scores are calibrated instead of raw means.
+ */
+function applyShrinkage(scores: StrategyScore[], config: ReplayConfig): void {
+  if (config.shrinkageN0 <= 0 || scores.length === 0) return;
+  const muBar = scores.reduce((s, x) => s + x.qualityScore, 0) / scores.length;
+  for (const s of scores) {
+    const rawQ = s.qualityScore;
+    const shrunkQ = shrunkMean(rawQ * s.queriesTested, s.queriesTested, muBar, config.shrinkageN0);
+    s.qualityScore = shrunkQ;
+    // avg = quality·(1 − costWeight·costPenalty) + parallelismWeight·bonus
+    // → shift avgScore by the quality delta scaled through the cost gate.
+    s.avgScore += (shrunkQ - rawQ) * (1 - config.costWeight * s.costPenalty);
+  }
+}
 
 function estimateCostPenalty(strategy: ReplayStrategy, queryCount: number): number {
   if (!strategy.rerankMode || strategy.rerankMode === "keyword") return 0;
   return Math.min(queryCount / 50, 1.0);
+}
+
+/**
+ * Win-set archive (HarnessKG): the set of strategies that are the UNIQUE
+ * per-query best — a candidate earns its place by uniquely topping ≥1
+ * query, regardless of its overall average. Ties top nothing (a shared win
+ * is not unique), so the set stays small and non-redundant: an archive of
+ * specialists that covers query types the generalist winner does not.
+ *
+ * Uses the `details` per-query scores of each StrategyScore (already
+ * shrunk/calibrated by the caller when shrinkage applies).
+ */
+export function computeWinSet(scores: StrategyScore[]): Set<string> {
+  const winSet = new Set<string>();
+  if (scores.length === 0) return winSet;
+  const nQueries = Math.max(...scores.map(s => s.details.length));
+  for (let q = 0; q < nQueries; q++) {
+    let bestIdx = -1;
+    let bestScore = -Infinity;
+    let tie = false;
+    for (let i = 0; i < scores.length; i++) {
+      const d = scores[i]!.details[q];
+      if (!d) continue;
+      if (d.score > bestScore) {
+        bestScore = d.score;
+        bestIdx = i;
+        tie = false;
+      } else if (d.score === bestScore) {
+        tie = true;
+      }
+    }
+    if (!tie && bestIdx >= 0) winSet.add(scores[bestIdx]!.strategyId);
+  }
+  return winSet;
 }
 
 function estimateParallelismBonus(strategy: ReplayStrategy): number {
@@ -134,13 +253,26 @@ function feedbackTermFor(strategy: ReplayStrategy, query: ReplayQuery): number {
 /**
  * Gap C: Dynamic strategy set selection based on score history.
  * If converging, test fewer strategies (exploit). If diverging, test all (explore).
+ * The win-set archive (HarnessKG): strategies that were the UNIQUE per-query
+ * best on ≥1 query in the archived winSet are never pruned — pruning them
+ * would lose the candidate that owns a query type nobody else handles.
  */
-export function selectStrategies(scoreHistory: number[]): ReplayStrategy[] {
+export function selectStrategies(
+  scoreHistory: number[],
+  winSet?: Array<{ strategyId: string; uniqueWins: number }> | null,
+): ReplayStrategy[] {
+  const archived = new Set(
+    (winSet ?? []).filter(w => w.uniqueWins > 0).map(w => w.strategyId),
+  );
+  const keep = (s: ReplayStrategy) => archived.has(s.id);
   if (scoreHistory.length < 2) return [...DEFAULT_STRATEGIES];
   const max = Math.max(...scoreHistory);
   const min = Math.min(...scoreHistory);
   if (max - min > 0.3) return [...DEFAULT_STRATEGIES];
-  if (max - min <= 0.1) return DEFAULT_STRATEGIES.filter(s => ["drilldown", "keyword", "cross-encoder", "intent-debug"].includes(s.id));
+  if (max - min <= 0.1) {
+    const core = DEFAULT_STRATEGIES.filter(s => ["drilldown", "keyword", "cross-encoder", "intent-debug"].includes(s.id));
+    return [...DEFAULT_STRATEGIES.filter(keep), ...core.filter(s => !keep(s))];
+  }
   return [...DEFAULT_STRATEGIES];
 }
 
@@ -313,23 +445,43 @@ export async function replaySessionQueries(
 
   let previousScore: number | undefined;
   let scoreHistory: number[] = [];
+  let previousWinSet: string[] = [];
   try {
     const existing = await store.getNodeByLabel("project", "dream-rsi:active-strategy");
     const meta = (existing.metadata as Record<string, unknown> | null) ?? {};
     previousScore = meta.score as number | undefined;
     scoreHistory = (meta.scoreHistory as number[]) ?? [];
+    // Win-set archive from the previous round (persistBestStrategy writes it
+    // as string[] of strategy ids; older nodes may lack it entirely).
+    const archived = meta.winSet;
+    if (Array.isArray(archived)) {
+      previousWinSet = archived.filter((x): x is string => typeof x === "string");
+    }
   } catch {
     /* no previous strategy */
   }
 
-  const scoreHistoryForStrategy = selectStrategies(scoreHistory);
+  const scoreHistoryForStrategy = selectStrategies(
+    scoreHistory,
+    previousWinSet.map(strategyId => ({ strategyId, uniqueWins: 1 })),
+  );
+
+  // F0/Vsel split (HarnessKG): deterministic FNV-1a fold of the session
+  // queries. F0 = search guidance (ranking + cross-session averaging);
+  // Vsel = held-out final selection + reported score, so the persisted
+  // winner number is an honest held-out estimate instead of a max over the
+  // ranking data (the winner's curse the shrinkage mean alone can't fix).
+  // Inactive on small sessions / holdoutSplit:false → identical to the
+  // pre-split behavior (rankQueries = everything, winner = F0 #1).
+  const folds = cfg.holdoutSplit ? splitF0Vsel(queries) : { f0: queries, vsel: [], active: false };
+  const rankQueries = folds.f0;
 
   let bestResult: ReplayResult = { bestStrategyId: "keyword", strategies: [], queriesReplayed: queries.length, sessionsReplayed: uniqueSessionIds.size, revision: 0 };
 
   for (let revision = 0; revision <= cfg.maxRevisions; revision++) {
     const scores: StrategyScore[] = [];
     for (const strategy of scoreHistoryForStrategy) {
-      const strategyScore = await evaluateStrategy(store, embed, strategy, queries, cfg);
+      const strategyScore = await evaluateStrategy(store, embed, strategy, rankQueries, cfg);
       scores.push(strategyScore);
     }
 
@@ -344,22 +496,64 @@ export async function replaySessionQueries(
       }
     }
 
+    // F0 rank = search guidance (shrinkage is order-invariant at equal n,
+    // so it is applied only to the set that gets reported, below).
     scores.sort((a, b) => b.avgScore - a.avgScore);
+    const f0RankIds = scores.map(s => s.strategyId);
+
+    let winnerId: string;
+    if (folds.active) {
+      // Held-out pass: every candidate re-scored on Vsel; the reported
+      // values become the (shrunk) held-out ones — small folds need Eq. 3
+      // most. Array order stays F0 rank (the search's proposal order).
+      const vSel = new Map<string, StrategyScore>();
+      for (const strategy of scoreHistoryForStrategy) {
+        vSel.set(strategy.id, await evaluateStrategy(store, embed, strategy, folds.vsel, cfg));
+      }
+      applyShrinkage([...vSel.values()], cfg);
+      const reported = f0RankIds.map(id => vSel.get(id)!);
+      scores.length = 0;
+      scores.push(...reported);
+      // F0 proposes its top-K, Vsel disposes: the winner is the best
+      // held-out score among the F0 top-K — a lucky F0 #1 can be
+      // overturned, but Vsel noise can't shop the whole candidate pool.
+      const topK = reported.slice(0, SELECTION_TOP_K);
+      winnerId = topK.reduce((a, b) => (b.avgScore > a.avgScore ? b : a)).strategyId;
+    } else {
+      applyShrinkage(scores, cfg);
+      winnerId = scores[0]!.strategyId;
+    }
+
+    // The winner's (reported) score — may differ from scores[0] in split
+    // mode; the revert/converge check must compare against the persisted
+    // winner score from the previous round, not the F0 rank leader.
+    const winnerScore = scores.find(s => s.strategyId === winnerId)!.avgScore;
+
+    // Win-set archive (HarnessKG): per-query unique winners from the final
+    // (held-out) scores — the set of candidates that uniquely top ≥1 query,
+    // independent of the overall mean ranking.
+    const winSetIds = [...computeWinSet(scores)];
+    const winSet = winSetIds.map(strategyId => ({
+      strategyId,
+      uniqueWins: scores.find(s => s.strategyId === strategyId)?.details
+        .filter(d => d.score > 0).length ?? 1,
+    }));
 
     const candidate: ReplayResult = {
-      bestStrategyId: scores[0]!.strategyId,
+      bestStrategyId: winnerId,
       strategies: scores,
       queriesReplayed: queries.length,
       sessionsReplayed: uniqueSessionIds.size,
       revision,
       outcome: "completed",
       ...(previousScore !== undefined ? { previousScore } : {}),
+      ...(winSet.length > 0 ? { winSet } : {}),
     };
 
     if (revision === 0) {
       bestResult = candidate;
     } else {
-      const bestScore = scores[0]!.avgScore;
+      const bestScore = winnerScore;
       if (previousScore !== undefined && bestScore < previousScore) {
         memLog("info", "dream-rsi", `Revision ${revision}: score ${bestScore.toFixed(3)} < previous ${previousScore.toFixed(3)}, reverting`);
         bestResult = { ...bestResult, revision: revision - 1, outcome: "reverted" };
@@ -387,9 +581,19 @@ export async function persistBestStrategy(
   store: MemoryStore,
   result: ReplayResult,
   betaAdaptation?: BetaAdaptation,
-  options?: { switchMargin?: number },
+  options?: { switchMargin?: number; winSet?: boolean },
 ): Promise<void> {
   if (result.queriesReplayed === 0 || result.strategies.length === 0) return;
+
+  // Win-set archive (HarnessKG): a candidate that uniquely tops ≥1 query
+  // earns its seat no matter how its overall average ranks — an archive of
+  // specialists alongside the overall winner, so niche capability isn't
+  // overwritten when a generalist takes the seat. Off when the caller passes
+  // winSet:false or no candidate holds a unique query win.
+  const uniqueWins = options?.winSet !== false ? computeWinSet(result.strategies) : new Set<string>();
+  const winSetIds = [...uniqueWins];
+  const winSetLabels = winSetIds
+    .map(id => result.strategies.find(s => s.strategyId === id)?.strategyLabel ?? id);
 
   const existing = await store.getNodeByLabel("project", "dream-rsi:active-strategy").catch(() => null);
   const existingMeta = (existing?.metadata as Record<string, unknown> | null) ?? {};
@@ -425,8 +629,10 @@ export async function persistBestStrategy(
     ``,
     `### All Strategies`,
     ...result.strategies.map(s =>
-      `- ${s.strategyLabel}: score=${s.avgScore.toFixed(3)} quality=${s.qualityScore.toFixed(3)} overlap=${s.totalOverlap}${s.strategyId === winning.strategyId ? " ★" : ""}`
+      `- ${s.strategyLabel}: score=${s.avgScore.toFixed(3)} quality=${s.qualityScore.toFixed(3)} overlap=${s.totalOverlap}${s.strategyId === winning.strategyId ? " ★" : ""}${uniqueWins.has(s.strategyId) ? " ◆" : ""}`
     ),
+    ``,
+    `**Win set:** ${winSetLabels.length > 0 ? winSetLabels.join(", ") : "none (no unique per-query winners)"}`,
   ].join("\n");
 
   const scoreHistory = [...prevHistory, winning.avgScore].slice(-5);
@@ -439,6 +645,7 @@ export async function persistBestStrategy(
         strategyId: winning.strategyId,
         score: winning.avgScore,
         scoreHistory,
+        winSet: winSetIds,
         queriesReplayed: result.queriesReplayed,
         sessionsReplayed: result.sessionsReplayed,
         updatedAt: Date.now(),
@@ -458,6 +665,7 @@ export async function persistBestStrategy(
         strategyId: winning.strategyId,
         score: winning.avgScore,
         scoreHistory: [winning.avgScore],
+        winSet: winSetIds,
         queriesReplayed: result.queriesReplayed,
         sessionsReplayed: result.sessionsReplayed,
         updatedAt: Date.now(),
@@ -513,6 +721,11 @@ export function formatReplayResult(result: ReplayResult): string {
     lines.push(
       `  ${s.strategyLabel}: score=${s.avgScore.toFixed(3)} quality=${s.qualityScore.toFixed(3)}${costTag}${bonusTag} overlap=${s.totalOverlap}${marker}`,
     );
+  }
+
+  if (result.winSet && result.winSet.length > 0) {
+    lines.push("");
+    lines.push(`Win-set (unique per-query winners): ${result.winSet.map(w => w.strategyId).join(", ")}`);
   }
 
   lines.push("");
@@ -749,6 +962,19 @@ export async function getDreamRsiDashboard(store: MemoryStore): Promise<DreamRsi
     // Real feedback: grouped injection_metrics by rerank_strategy
     // (upvotes/downvotes are column sums, avgEffectiveness is AVG(score)).
     injectionStats = await store.getInjectionFeedbackByStrategy();
+    // Shrinkage (HarnessKG Eq. 3): per-strategy avgEffectiveness is a mean
+    // over very different row counts — a strategy with 1 upvote must not
+    // out-display one proven over 12 votes. Pull each toward the row-count-
+    // weighted population mean with n0 = 8 (same pseudo-count as replay).
+    const n0 = 8;
+    const totalN = injectionStats.reduce((s, x) => s + x.count, 0);
+    if (n0 > 0 && totalN > 0) {
+      const muBar = injectionStats.reduce((s, x) => s + x.avgEffectiveness * x.count, 0) / totalN;
+      injectionStats = injectionStats.map(x => ({
+        ...x,
+        avgEffectiveness: shrunkMean(x.avgEffectiveness * x.count, x.count, muBar, n0),
+      }));
+    }
   } catch { /* store without feedback stats yet */ }
 
   return { activeStrategy, history, injectionStats };
