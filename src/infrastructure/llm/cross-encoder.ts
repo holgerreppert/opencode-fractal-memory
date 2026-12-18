@@ -4,6 +4,7 @@ import { readFile, access } from "node:fs/promises";
 import { join } from "path";
 import { homedir } from "os";
 import { memLog } from "../../logging";
+import { scoreCacheKey, getCachedScore, setCachedScore } from "./score-cache";
 
 const MODELS_DIR = join(homedir(), ".config", "opencode", "models", "Xenova", "ms-marco-MiniLM-L-6-v2");
 const MODEL_PATH = join(MODELS_DIR, "onnx", "model_quantized.onnx");
@@ -94,15 +95,48 @@ export async function scorePairs(
   });
 
   const _start = performance.now();
-  const [_session, tok] = await Promise.all([getSession(), loadTokenizer()]);
-  const loadTime = performance.now() - _start;
-  const results: CrossEncoderResult[] = [];
 
   if (candidates.length === 0) {
     return { topResults: [], allScores: [] };
   }
 
-  const pairs = candidates.map(c => {
+  // Score cache (cost discipline 2026-12-18): the replay re-scores identical
+  // (query, doc) pairs every round — hits skip encode + ONNX entirely.
+  const results: CrossEncoderResult[] = [];
+  const misses: Array<{ id: string; content: string }> = [];
+  let cacheHits = 0;
+  for (const c of candidates) {
+    const key = scoreCacheKey(query, c.content.slice(0, 500));
+    const hit = getCachedScore(key);
+    if (hit !== undefined) {
+      results.push({ id: c.id, score: hit });
+      cacheHits++;
+    } else {
+      misses.push(c);
+    }
+  }
+
+  if (misses.length === 0) {
+    results.sort((a, b) => b.score - a.score);
+    const top = results.slice(0, topK);
+    memLog("info", "cross-encoder", "Scoring complete", {
+      source: source ?? "unknown",
+      query,
+      candidateCount: candidates.length,
+      topK,
+      cacheHits,
+      cacheMisses: 0,
+      topScores: top.map(r => ({ id: r.id.slice(0, 12), score: r.score.toFixed(4) })),
+      totalTimeMs: (performance.now() - _start).toFixed(1),
+      allCached: true,
+    });
+    return { topResults: top, allScores: results };
+  }
+
+  const [_session, tok] = await Promise.all([getSession(), loadTokenizer()]);
+  const loadTime = performance.now() - _start;
+
+  const pairs = misses.map(c => {
     const docText = c.content.slice(0, 500);
     return { id: c.id, pair: encodePair(tok, query, docText) };
   });
@@ -149,6 +183,7 @@ export async function scorePairs(
     const expNon = Math.exp(logitNonRelevant - maxLogit);
     const score = expRel / (expRel + expNon);
     results.push({ id: p.id, score });
+    setCachedScore(scoreCacheKey(query, misses[b]!.content.slice(0, 500)), score);
   }
 
   results.sort((a, b) => b.score - a.score);
@@ -160,6 +195,8 @@ export async function scorePairs(
     query,
     candidateCount: candidates.length,
     topK,
+    cacheHits,
+    cacheMisses: misses.length,
     topScores: top.map(r => ({ id: r.id.slice(0, 12), score: r.score.toFixed(4) })),
     loadTimeMs: loadTime.toFixed(1),
     totalTimeMs: totalTime,

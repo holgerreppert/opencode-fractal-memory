@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { replaySessionQueries, formatReplayResult, persistBestStrategy, getActiveRerankMode, adaptBeta, selectStrategies, recordHistoryOnPersist, recordSweepOnPersist, getDreamRsiDashboard, shrunkMean, splitF0Vsel, computeWinSet } from "./replay-evaluator";
+import { replaySessionQueries, formatReplayResult, persistBestStrategy, getActiveRerankMode, adaptBeta, selectStrategies, recordHistoryOnPersist, recordSweepOnPersist, getDreamRsiDashboard, shrunkMean, splitF0Vsel, computeWinSet, isReplayableQuery, hygieneAndBudget, computeDataSignature } from "./replay-evaluator";
 import type { MemoryStore } from "../../storage/sqlite";
 import type { MemoryNode } from "../../domain/ports/MemoryStore";
 
@@ -1093,5 +1093,130 @@ describe("win-set in replay + persist", () => {
     } as unknown as MemoryStore;
     const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
     expect(result.strategies.some(s => s.strategyId === "intent-read")).toBe(true);
+  });
+});
+
+describe("query hygiene (cost discipline 2026-12-18)", () => {
+  test("isReplayableQuery rejects machine receipts, keeps user text", () => {
+    expect(isReplayableQuery("how do I fix this failing test")).toBe(true);
+    expect(isReplayableQuery("  implement the replay budget")).toBe(true);
+    expect(isReplayableQuery("▣ archivecontext(…) pruned 3 messages")).toBe(false);
+    expect(isReplayableQuery("📦 Archived 3 entries — recoverable")).toBe(false);
+    expect(isReplayableQuery("# Also in code graph: foo (Function)")).toBe(false);
+    expect(isReplayableQuery("[memory-plugin:compression] rewritten")).toBe(false);
+    expect(isReplayableQuery("<conversation-checkpoint>")).toBe(false);
+  });
+
+  test("hygieneAndBudget filters receipts, dedupes, preserves order, caps", () => {
+    const qs = [
+      { queryText: "dup query" },
+      { queryText: "▣ junk receipt" },
+      { queryText: "dup query" },
+      { queryText: "second query" },
+      { queryText: "third query" },
+    ];
+    expect(hygieneAndBudget(qs, 10).map(q => q.queryText)).toEqual(["dup query", "second query", "third query"]);
+    expect(hygieneAndBudget(qs, 2).map(q => q.queryText)).toEqual(["dup query", "second query"]);
+  });
+
+  test("replaySessionQueries caps the session query set at maxQueries", async () => {
+    const node1 = makeNode({ id: "n1" });
+    const metrics = [1, 2, 3, 4, 5].map(i => ({
+      sessionId: "s1",
+      queryText: `unique question number ${i}`,
+      postRerankIds: ["n1"],
+      rerankStrategy: "keyword",
+    }));
+    const store = makeStoreWithSearch(metrics, [node1]) as unknown as MemoryStore;
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0, maxQueries: 2 });
+    expect(result.queriesReplayed).toBe(2);
+  });
+
+  test("duplicate queryText rows are replayed once", async () => {
+    const node1 = makeNode({ id: "n1" });
+    const metrics = [
+      { sessionId: "s1", queryText: "same question", postRerankIds: ["n1"], rerankStrategy: "keyword" },
+      { sessionId: "s1", queryText: "same question", postRerankIds: ["n1"], rerankStrategy: "cross-encoder" },
+      { sessionId: "s1", queryText: "another question", postRerankIds: ["n1"], rerankStrategy: "keyword" },
+    ];
+    const store = makeStoreWithSearch(metrics, [node1]) as unknown as MemoryStore;
+    const result = await replaySessionQueries(store, embed, "s1", { maxRevisions: 0 });
+    expect(result.queriesReplayed).toBe(2);
+  });
+});
+
+describe("delta trigger (cost discipline 2026-12-18)", () => {
+  const metrics = [
+    { sessionId: "s1", queryText: "stable query alpha", postRerankIds: ["n1"], rerankStrategy: "keyword" },
+    { sessionId: "s1", queryText: "stable query beta", postRerankIds: ["n1"], rerankStrategy: "drilldown" },
+  ];
+  const node1 = makeNode({ id: "n1" });
+
+  test("signature is deterministic for identical inputs and sensitive to changes", () => {
+    const q = [{ queryText: "a", originalStrategy: "keyword", injectedNodeIds: ["n1"], feedbackScore: 1 }];
+    const other = new Map<string, typeof q>();
+    const sig1 = computeDataSignature(q, other);
+    const sig2 = computeDataSignature(q, new Map());
+    expect(sig1).toBe(sig2);
+    // A new vote changes the signature.
+    const voted = [{ ...q[0]!, feedbackScore: 2 }];
+    expect(computeDataSignature(voted, other)).not.toBe(sig1);
+    // A new injected id changes the signature.
+    const reRanked = [{ ...q[0]!, injectedNodeIds: ["n1", "n2"] }];
+    expect(computeDataSignature(reRanked, other)).not.toBe(sig1);
+    // A new query changes the signature.
+    const grown = [...q, { queryText: "b", originalStrategy: "keyword", injectedNodeIds: ["n1"], feedbackScore: 0 }];
+    expect(computeDataSignature(grown, other)).not.toBe(sig1);
+  });
+
+  test("skips the round when nothing changed since the persisted signature", async () => {
+    // Round 1: no persisted signature → runs and produces one.
+    const store1 = makeStoreWithSearch(metrics, [node1]) as unknown as MemoryStore;
+    const round1 = await replaySessionQueries(store1, embed, "s1", { maxRevisions: 0 });
+    expect(round1.skipped).toBeUndefined();
+    expect(round1.dataSignature).toBeTruthy();
+
+    // Round 2: same inputs + the persisted signature → skipped.
+    const store2 = makeStoreWithSearch(metrics, [node1]) as unknown as MemoryStore;
+    (store2 as unknown as Record<string, unknown>).getNodeByLabel = async (_scope: string, label: string) =>
+      label === "dream-rsi:active-strategy"
+        ? { id: "node-strategy", confidence: 0.7, metadata: { dataSignature: round1.dataSignature } }
+        : null;
+    const round2 = await replaySessionQueries(store2, embed, "s1", { maxRevisions: 0 });
+    expect(round2.skipped).toBe("no-new-data");
+    expect(round2.dataSignature).toBe(round1.dataSignature);
+    expect(round2.strategies).toHaveLength(0);
+    expect(formatReplayResult(round2)).toContain("skipped");
+
+    // Round 3: a new metric row arrives → signature changes → replay runs.
+    const fresh = [...metrics, { sessionId: "s1", queryText: "brand new gamma", postRerankIds: ["n1"], rerankStrategy: "keyword" }];
+    const store3 = makeStoreWithSearch(fresh, [node1]) as unknown as MemoryStore;
+    (store3 as unknown as Record<string, unknown>).getNodeByLabel = async (_scope: string, label: string) =>
+      label === "dream-rsi:active-strategy"
+        ? { id: "node-strategy", confidence: 0.7, metadata: { dataSignature: round1.dataSignature } }
+        : null;
+    const round3 = await replaySessionQueries(store3, embed, "s1", { maxRevisions: 0 });
+    expect(round3.skipped).toBeUndefined();
+    expect(round3.dataSignature).not.toBe(round1.dataSignature);
+  });
+
+  test("persistBestStrategy writes dataSignature into the node metadata", async () => {
+    let createdMeta: Record<string, unknown> | undefined;
+    const store = {
+      getNodeByLabel: async () => null,
+      createNode: async (node: { label?: string; metadata?: Record<string, unknown> }) => {
+        if (node.label === "dream-rsi:active-strategy") createdMeta = node.metadata;
+        return { id: "x" } as MemoryNode;
+      },
+      updateNode: async () => {},
+    } as unknown as MemoryStore;
+    await persistBestStrategy(store, {
+      bestStrategyId: "keyword",
+      strategies: [{ strategyId: "keyword", strategyLabel: "keyword", avgScore: 0.8, qualityScore: 0.8, costPenalty: 0, parallelismBonus: 0, queriesTested: 2, totalOverlap: 4, details: [] }],
+      queriesReplayed: 2,
+      sessionsReplayed: 1,
+      dataSignature: "sig-abc123",
+    });
+    expect(createdMeta?.dataSignature).toBe("sig-abc123");
   });
 });

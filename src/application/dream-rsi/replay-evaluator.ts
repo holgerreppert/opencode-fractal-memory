@@ -57,6 +57,13 @@ export interface ReplayResult {
   /** How the revision loop ended: completed maxRevisions, converged on a
    *  score, or reverted because a revision scored below the previous one. */
   outcome?: "completed" | "converged" | "reverted";
+  /** Delta trigger: set when the round was skipped because no scoring input
+   *  (queries, injected ids, feedback, outcomes) changed since the last
+   *  replay — the signature was already persisted with that round. */
+  skipped?: "no-new-data";
+  /** Order-independent signature of the scoring inputs, persisted with the
+   *  winning strategy so the next round can cheaply detect "nothing new". */
+  dataSignature?: string;
   /** Win-set archive (HarnessKG): strategies that were the UNIQUE per-query
    * best on ≥1 query this round (held-out Vsel data when the F0/Vsel split
    * is active). Persisted so the next round's candidate pool never prunes
@@ -76,6 +83,9 @@ export interface ReplayConfig {
    * (rank/search guidance) and Vsel (held-out final selection + the
    * reported score). false = rank and report on everything (pre-split). */
   holdoutSplit: boolean;
+  /** Per-round query budget (dreamRsi.replayQueries): hard cap on the
+   * hygienic session query set after receipt-filtering + dedupe. */
+  maxQueries: number;
 }
 
 const DEFAULT_STRATEGIES: ReplayStrategy[] = [
@@ -93,7 +103,77 @@ const DEFAULT_REPLAY_CONFIG: ReplayConfig = {
   parallelismWeight: 0.05,
   shrinkageN0: 8,
   holdoutSplit: true,
+  maxQueries: 200,
 };
+
+/**
+ * Query hygiene (cost discipline 2026-12-18): the replay query set had been
+ * polluted with machine-generated receipts scored as if they were user
+ * information needs — `▣ archivecontext …` digests, `📦 Archived …` footers,
+ * `# Also in code graph:` hints, `[memory-plugin:…]` markers and pasted
+ * `<conversation-checkpoint>` dumps all showed up as "queries" in the CPU
+ * storm logs. They inflate every strategy's overlap about equally (pure
+ * noise) and burn ONNX budget on junk.
+ */
+export function isReplayableQuery(text: string): boolean {
+  const t = text.trimStart();
+  return !(
+    t.startsWith("▣")
+    || t.startsWith("📦")
+    || t.startsWith("# Also in code graph")
+    || t.startsWith("[memory-plugin:")
+    || t.startsWith("<conversation-checkpoint>")
+  );
+}
+
+/** Receipt-filter, dedupe by exact queryText (metrics arrive timestamp-DESC,
+ *  so the first occurrence is the most recent injection of that query), and
+ *  cap at the per-round budget. Preserves original order. */
+export function hygieneAndBudget<T extends { queryText: string }>(queries: T[], maxQueries: number): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const q of queries) {
+    if (!isReplayableQuery(q.queryText)) continue;
+    if (seen.has(q.queryText)) continue;
+    seen.add(q.queryText);
+    out.push(q);
+    if (out.length >= maxQueries) break;
+  }
+  return out;
+}
+
+/** The scoring inputs evaluateStrategy actually reads from a query. */
+interface SignatureQuery {
+  queryText: string;
+  originalStrategy: string;
+  injectedNodeIds: string[];
+  feedbackScore: number;
+}
+
+/**
+ * Delta trigger (cost discipline 2026-12-18): an order-dependent FNV-1a
+ * signature over the EXACT scoring inputs — the hygienic session queries
+ * plus the cross-session queries (ids, strategy, feedback each). Identical
+ * inputs produce identical scores, so a round whose signature matches the
+ * persisted one is skipped entirely instead of re-paying hundreds of ONNX
+ * scorings to re-learn yesterday's conclusion. New rows, new votes, new
+ * outcomes, or new injected ids all change the signature.
+ */
+export function computeDataSignature(
+  queries: SignatureQuery[],
+  otherSessions: Map<string, SignatureQuery[]>,
+): string {
+  const parts: string[] = [];
+  for (const q of queries) {
+    parts.push(`${q.queryText} ${q.originalStrategy} ${q.injectedNodeIds.join(",")} ${q.feedbackScore}`);
+  }
+  for (const [sid, qs] of otherSessions) {
+    for (const q of qs) {
+      parts.push(`${sid} ${q.queryText} ${q.originalStrategy} ${q.injectedNodeIds.join(",")} ${q.feedbackScore}`);
+    }
+  }
+  return foldHash(parts.join("␞")).toString(36);
+}
 
 /** How many F0-ranked candidates the held-out Vsel score picks among.
  * 2 = F0 proposes its top-2, Vsel disposes — a lucky F0 #1 can be
@@ -415,14 +495,14 @@ export async function replaySessionQueries(
   const sessionMetrics = allMetrics.filter(m => m.sessionId === sessionId);
   const otherSessionMetrics = allMetrics.filter(m => m.sessionId !== sessionId);
 
-  const queries: ReplayQuery[] = sessionMetrics
+  const queries: ReplayQuery[] = hygieneAndBudget(sessionMetrics
     .filter(m => m.queryText && m.queryText.length > 2 && (m.postRerankIds?.length ?? 0) > 0)
     .map(m => ({
       queryText: m.queryText!,
       originalStrategy: m.rerankStrategy ?? "unknown",
       injectedNodeIds: m.postRerankIds ?? [],
       feedbackScore: computeFeedbackScore(m),
-    }));
+    })), cfg.maxQueries);
 
   const otherSessions = new Map<string, ReplayQuery[]>();
   for (const m of otherSessionMetrics) {
@@ -437,6 +517,11 @@ export async function replaySessionQueries(
     });
     otherSessions.set(m.sessionId, arr);
   }
+  // Cross-session pool gets the same hygiene (it's scored by the same
+  // strategies — receipts are junk there too) but keeps its own cap below.
+  for (const [sid, arr] of otherSessions) {
+    otherSessions.set(sid, hygieneAndBudget(arr, cfg.maxQueries));
+  }
 
   const uniqueSessionIds = new Set(allMetrics.map(m => m.sessionId));
 
@@ -447,11 +532,13 @@ export async function replaySessionQueries(
   let previousScore: number | undefined;
   let scoreHistory: number[] = [];
   let previousWinSet: string[] = [];
+  let previousSignature: string | undefined;
   try {
     const existing = await store.getNodeByLabel("project", "dream-rsi:active-strategy");
     const meta = (existing.metadata as Record<string, unknown> | null) ?? {};
     previousScore = meta.score as number | undefined;
     scoreHistory = (meta.scoreHistory as number[]) ?? [];
+    previousSignature = typeof meta.dataSignature === "string" ? meta.dataSignature : undefined;
     // Win-set archive from the previous round (persistBestStrategy writes it
     // as string[] of strategy ids; older nodes may lack it entirely).
     const archived = meta.winSet;
@@ -460,6 +547,25 @@ export async function replaySessionQueries(
     }
   } catch {
     /* no previous strategy */
+  }
+
+  // Delta trigger: identical scoring inputs ⇒ identical scores. Skip the
+  // whole round (strategy pool, F0/Vsel, revisions, ONNX) when nothing new
+  // arrived since the round that produced the persisted signature.
+  const dataSignature = computeDataSignature(queries, otherSessions);
+  if (previousSignature !== undefined && previousSignature === dataSignature) {
+    memLog("info", "dream-rsi", "Replay skipped — no new data since last round", {
+      signature: dataSignature,
+      queries: queries.length,
+    });
+    return {
+      bestStrategyId: "keyword",
+      strategies: [],
+      queriesReplayed: queries.length,
+      sessionsReplayed: uniqueSessionIds.size,
+      skipped: "no-new-data",
+      dataSignature,
+    };
   }
 
   const scoreHistoryForStrategy = selectStrategies(
@@ -547,6 +653,7 @@ export async function replaySessionQueries(
       sessionsReplayed: uniqueSessionIds.size,
       revision,
       outcome: "completed",
+      dataSignature,
       ...(previousScore !== undefined ? { previousScore } : {}),
       ...(winSet.length > 0 ? { winSet } : {}),
     };
@@ -647,6 +754,7 @@ export async function persistBestStrategy(
         score: winning.avgScore,
         scoreHistory,
         winSet: winSetIds,
+        ...(result.dataSignature !== undefined ? { dataSignature: result.dataSignature } : {}),
         queriesReplayed: result.queriesReplayed,
         sessionsReplayed: result.sessionsReplayed,
         updatedAt: Date.now(),
@@ -667,6 +775,7 @@ export async function persistBestStrategy(
         score: winning.avgScore,
         scoreHistory: [winning.avgScore],
         winSet: winSetIds,
+        ...(result.dataSignature !== undefined ? { dataSignature: result.dataSignature } : {}),
         queriesReplayed: result.queriesReplayed,
         sessionsReplayed: result.sessionsReplayed,
         updatedAt: Date.now(),
@@ -704,6 +813,9 @@ export async function getActiveRerankMode(
 }
 
 export function formatReplayResult(result: ReplayResult): string {
+  if (result.skipped === "no-new-data") {
+    return `Dream-RSI Replay skipped: no new queries, feedback or outcomes since the last round (${result.queriesReplayed} known queries unchanged).`;
+  }
   if (result.queriesReplayed === 0) {
     return "No queries to replay — no injection metrics for this session.";
   }

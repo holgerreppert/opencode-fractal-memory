@@ -126,11 +126,17 @@ export function createEventHandler(
           parallelismWeight: 0.05,
           shrinkageN0: config.dreamRsi?.shrinkageN0 ?? 8,
           holdoutSplit: config.dreamRsi?.holdoutSplit ?? true,
+          maxQueries: config.dreamRsi?.replayQueries ?? 200,
         });
         const replayResult = await replaySessionQueries(
           store, embed, sessionId, adapted.config,
         );
-        if (replayResult.queriesReplayed > 0) {
+        if (replayResult.skipped === "no-new-data") {
+          // Delta trigger: nothing new to learn — don't re-persist (the
+          // signature already lives on the active-strategy node).
+          memLog("info", "dream-rsi", formatReplayResult(replayResult));
+          tasks.push("replay(skip)");
+        } else if (replayResult.queriesReplayed > 0) {
           memLog("info", "dream-rsi", formatReplayResult(replayResult));
           tasks.push(`replay(${replayResult.queriesReplayed}q,${replayResult.bestStrategyId})`);
           await persistBestStrategy(store, replayResult, adapted.adaptation, {
