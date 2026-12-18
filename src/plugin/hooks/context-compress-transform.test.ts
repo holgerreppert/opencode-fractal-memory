@@ -3,6 +3,7 @@ import { createContextCompressTransformHandler } from "./context-compress-transf
 import type { MemoryStore } from "../../storage/sqlite";
 import type { MemConfig } from "../../infrastructure/config/config";
 import { getCompressState, recordCompressBlock, clearCompressState, forgetCompressSession, rebuildCompressState } from "../../application/context-compression/state";
+import { messageTokens, type SizableMessage } from "../../application/context-compression/message-size";
 
 function makeConfig(): MemConfig {
   return {
@@ -638,5 +639,86 @@ describe("createContextCompressTransformHandler", () => {
     });
     const afterArchive = await runOnce();
     expect(afterArchive).toContain("HIGH priority");
+  });
+
+  // ---- 2026-12-18 nudge-loop regressions (shared candidate predicate) ----
+  // Every case below was flagged by the OLD first-text-part filter while the
+  // tool's allFlagged loop skipped it — a permanent flag that re-fired the
+  // nudge every turn. The digest now judges with allFlaggedCandidate(), the
+  // exact predicate the tool runs, so a flagged id is pickable by construction.
+
+  const BIG = "analysis line ".repeat(400); // ≥500 tok under both estimators
+
+  test("loop fix: protected marker in a LATER text part is never flagged", async () => {
+    const config = makeConfig();
+    const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });
+    const output = { messages: [
+      { id: "msg-1", role: "assistant", parts: [
+        { type: "text", text: BIG }, // benign FIRST text part (old digest checked only this)
+        { type: "text", text: "<conversation-checkpoint> serialized session summary </conversation-checkpoint>" },
+      ] },
+      makeMessage("msg-2", "user", "continue"),
+    ] };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+    const texts = (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "").join("\n");
+    expect(texts).toContain("[memory-plugin:context-compress] context "); // dashboard ran
+    expect(texts).not.toContain("HIGH priority");
+    expect(texts).not.toContain("MEDIUM priority");
+  });
+
+  test("loop fix: archive receipt hiding in a tool-output part is never flagged", async () => {
+    const config = makeConfig();
+    const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });
+    const output = { messages: [
+      { id: "msg-1", role: "assistant", parts: [
+        { type: "text", text: BIG },
+        { type: "tool", state: { output: "▣ archivecontext archived 12 messages → contexthistory:index:ses-test" } },
+      ] },
+      makeMessage("msg-2", "user", "continue"),
+    ] };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+    const texts = (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "").join("\n");
+    expect(texts).toContain("[memory-plugin:context-compress] context ");
+    expect(texts).not.toContain("HIGH priority");
+    expect(texts).not.toContain("MEDIUM priority");
+  });
+
+  test("loop fix: text-less message with big real tokens counts toward pressure but is never flagged", async () => {
+    const config = makeConfig();
+    const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });
+    // Provider reports 9,000 output tokens but no part carries extractable
+    // text — the tool's allFlagged loop skips it (`if (!text)`), so flagging
+    // it would loop forever. It still OCCUPIES context, so pressure counts it.
+    const output = { messages: [
+      { id: "msg-less", role: "assistant", tokens: { output: 9000, reasoning: 0 }, parts: [{ type: "tool", state: {} }] },
+      makeMessage("msg-2", "user", "continue"),
+    ] };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+    const texts = (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "").join("\n");
+    expect(texts).toContain("[memory-plugin:context-compress] context ");
+    // Pressure counting still sees it: it is the largest message in the view.
+    expect(texts).toContain("largest msg-less (9,000 tok)");
+    // …but no flag list may name it.
+    expect(texts).not.toContain("HIGH priority");
+    expect(texts).not.toContain("MEDIUM priority");
+  });
+
+  test("loop fix: nudge measures tokens BEFORE [message id] marker injection", async () => {
+    const config = makeConfig();
+    const handler = createContextCompressTransformHandler(makeStore(), config, { value: SESSION });
+    const bigMsg = makeMessage("msg-1", "user", "analysis line ".repeat(400));
+    // RAW measurement — the number archivecontext's floor sees. Markers add
+    // ~8 tok on top; measuring after injection pushed borderline messages
+    // over the 500 floor in the digest only (permanent flag).
+    const expected = messageTokens(bigMsg as unknown as SizableMessage);
+    const output = { messages: [bigMsg, makeMessage("msg-2", "user", "continue")] };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+    const texts = (output.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "").join("\n");
+    const flagLine = texts.split("\n").find(l => l.includes("HIGH priority") || l.includes("MEDIUM priority")) ?? "";
+    expect(flagLine).toContain(`(~${expected.toLocaleString()} tok`);
+    // Markers ARE injected (after the nudge measured) — a post-marker
+    // measurement would have shown a strictly larger number.
+    const firstText = (output.messages as Array<{ parts: Array<{ text?: string }> }>)[0]!.parts[0]!.text ?? "";
+    expect(firstText.startsWith("[message msg-1] ")).toBe(true);
   });
 });

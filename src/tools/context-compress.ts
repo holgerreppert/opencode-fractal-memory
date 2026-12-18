@@ -17,7 +17,7 @@ import {
   partPayloadText,
   type SizableMessage,
 } from "../application/context-compression/message-size";
-import { isProtectedMessage, isArchiveReceipt } from "../application/context-compression/protected";
+import { allFlaggedCandidate } from "../application/context-compression/candidate";
 import { MEDIUM_PRIORITY_TOKENS } from "../application/context-compression/thresholds";
 import {
   MAX_HISTORY_NODE_CHARS,
@@ -114,25 +114,17 @@ export function createContextCompressTool(store: MemoryStore, session: SessionAp
         topicOnlyFallback = !args.allFlagged;
         const flagged: Array<{ messageId: string; description: string; tokens: number }> = [];
         for (const m of messages) {
-          const id = m.id;
-          if (!id || skipIds.has(id)) continue;
-          const role = m.role;
-          if (role !== "user" && role !== "assistant") continue;
-          const text = m.parts?.map((p) => partPayloadText(p as Parameters<typeof partPayloadText>[0])).filter(Boolean).join(" ").trim() ?? "";
-          if (!text) continue;
-          // P2: protected content (checkpoint) is never a candidate — the
-          // digest excludes it too, so the bulk call must agree with the
-          // flag list it is supposed to satisfy (Bug 2 alignment).
-          if (isProtectedMessage(text)) continue;
-          // Bug 6: receipts are bookkeeping — never bulk-archive the receipt
-          // reporting the previous archive (feedback loop).
-          if (isArchiveReceipt(text)) continue;
-          const tokens = messageTokens(m as unknown as SizableMessage);
-          if (tokens < ALL_FLAGGED_MIN_TOKENS) continue;
+          // ONE predicate with the digest's flag list (candidate.ts): a
+          // message the digest flags is by construction pickable here, so a
+          // flag can never re-fire for a message this loop skips. skipIds
+          // (already-compressed) is checked first — cheap and view-local.
+          if (m.id && skipIds.has(m.id)) continue;
+          const cand = allFlaggedCandidate(m as unknown as SizableMessage, ALL_FLAGGED_MIN_TOKENS);
+          if (!cand) continue;
           flagged.push({
-            messageId: id,
-            tokens,
-            description: `auto-flagged (${tokens.toLocaleString()} tok): ${text.slice(0, AUTO_DESC_CHARS)}`,
+            messageId: cand.id,
+            tokens: cand.tokens,
+            description: `auto-flagged (${cand.tokens.toLocaleString()} tok): ${cand.text.slice(0, AUTO_DESC_CHARS)}`,
           });
         }
         flagged.sort((a, b) => b.tokens - a.tokens);

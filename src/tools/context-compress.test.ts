@@ -1,5 +1,6 @@
 import { describe, expect, test, beforeEach } from "bun:test";
 import { createContextCompressTool } from "./context-compress";
+import { createContextCompressTransformHandler } from "../plugin/hooks/context-compress-transform";
 import { createSqliteMemoryStore } from "../storage/sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -513,6 +514,68 @@ describe("createContextCompressTool", () => {
       expect(node1.content).toContain("--- slice m0003 ---");
       const registry = await store.getNodeByLabel("project", "contexthistory:index:ses-tool-test");
       expect((registry.metadata as { currentHistoryIndex?: number }).currentHistoryIndex).toBe(1);
+    } finally {
+      await store.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 2026-12-18 nudge-loop contract (shared candidate predicate) ----
+  // THE contract: whatever the digest flags, allFlagged must pick up. The
+  // loop happened because the two sides ran different per-message filters —
+  // this test runs BOTH real code paths over one mixed message set and
+  // asserts the digest's flag list is a subset of the tool's selection.
+
+  test("contract: every digest-flagged id is archived by allFlagged (one mixed view)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ctx-compress-"));
+    const dbPath = path.join(tmp, "memory.db");
+    const store = createSqliteMemoryStore(tmp, dbPath);
+    try {
+      const big = "analysis line ".repeat(400); // ≥500 tok, <5,000 → MEDIUM
+      const makeView = (): Array<Record<string, unknown>> => [
+        { id: "msg-big", role: "user", parts: [{ type: "text", text: big }] },
+        // Checkpoint marker in a LATER text part (old digest checked only the first).
+        { id: "msg-protected", role: "assistant", parts: [
+          { type: "text", text: big },
+          { type: "text", text: "<conversation-checkpoint> serialized session summary </conversation-checkpoint>" },
+        ] },
+        // Receipt hiding in a tool-output part.
+        { id: "msg-receipt", role: "assistant", parts: [
+          { type: "text", text: big },
+          { type: "tool", state: { output: "▣ archivecontext archived 12 messages → contexthistory:index:ses-tool-test" } },
+        ] },
+        // Big real tokens but no extractable text — the tool skips it outright.
+        { id: "msg-less", role: "assistant", tokens: { output: 9000, reasoning: 0 }, parts: [{ type: "tool", state: {} }] },
+        // Below the floor.
+        { id: "msg-small", role: "user", parts: [{ type: "text", text: "tiny" }] },
+      ];
+
+      // 1. Digest side: run the real transform handler over the view.
+      const handler = createContextCompressTransformHandler(store, makeConfig(), { value: SESSION });
+      const digested = { messages: makeView() };
+      await handler["messages"]!({ sessionID: "ses_test", messages: digested.messages as never });
+      const joined = (digested.messages as Array<{ parts: Array<{ text?: string }> }>).map(m => m.parts[0]?.text ?? "").join("\n");
+      // Flag lines read `[message <id>] (~N tok, …)`; injected markers read
+      // `[message <id>] <original text>` — the `(~` suffix distinguishes them.
+      const flagged = [...joined.matchAll(/\[message ([^\]]+)\] \(~/g)].map(m => m[1]!);
+      expect(flagged).toEqual(["msg-big"]); // non-vacuous AND exclusions hold
+
+      // 2. Tool side: the SAME view through the real allFlagged loop.
+      const client = { messages: async () => makeView() };
+      const tool = createContextCompressTool(store, client as never, makeConfig());
+      const result = await tool.execute({ topic: "auto-batch", allFlagged: true }, { sessionID: SESSION } as never);
+      expect(result).toContain("Archived 1 message(s)");
+      const archived = [...getCompressState(SESSION).blocks.keys()];
+
+      // 3. THE contract: every digest-flagged id is picked up by the tool.
+      expect(flagged.length).toBeGreaterThan(0);
+      for (const id of flagged) expect(archived).toContain(id);
+      // …and the tool never archives something the digest refused to flag
+      // for filter reasons (view-local skips like unknown ids aside).
+      expect(archived).not.toContain("msg-protected");
+      expect(archived).not.toContain("msg-receipt");
+      expect(archived).not.toContain("msg-less");
+      expect(archived).not.toContain("msg-small");
     } finally {
       await store.close();
       fs.rmSync(tmp, { recursive: true, force: true });

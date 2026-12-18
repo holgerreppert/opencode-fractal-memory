@@ -5,7 +5,7 @@ import { memLog } from "../../logging";
 import type { MessagesEvent, PluginHooks } from "./types";
 import { getCompressState, rebuildCompressState, markDeadCompressEntries, isUnknownId } from "../../application/context-compression/state";
 import { messageTokens, estimateMessageTokens, realMessageTokens, type SizableMessage } from "../../application/context-compression/message-size";
-import { isProtectedMessage, isArchiveReceipt } from "../../application/context-compression/protected";
+import { allFlaggedCandidate } from "../../application/context-compression/candidate";
 import { HIGH_PRIORITY_TOKENS, MEDIUM_PRIORITY_TOKENS, NUDGE_MAX_CONSECUTIVE } from "../../application/context-compression/thresholds";
 
 const CONTEXT_LIMIT_TOKENS = 128000;
@@ -175,27 +175,29 @@ function buildNudgeLine(
     // memory_session_messages report — no more real/est divergence.
     const tokens = messageTokens(msg as SizableMessage);
     if (tokens <= 0) continue;
+    // Pressure counting/largest stays over ALL messages (protected content
+    // and receipts still occupy context) — only the FLAG decision uses the
+    // shared predicate.
     totalTokens += tokens;
-    const text = msg.parts?.find((p) => p.type === "text")?.text;
-    // P2: protected content (checkpoint) still counts toward pressure but is
-    // NEVER a candidate. Bug 6: archive receipts are bookkeeping — they count
-    // too, but flagging them re-flagged the receipt we just produced.
-    const flaggable =
-      !(typeof text === "string" && (isProtectedMessage(text) || isArchiveReceipt(text)));
-    if (flaggable && (!largestFlagged || tokens > largestFlagged.tokens)) {
-      largestFlagged = { id, tokens };
-    }
     if (!largest || tokens > largest.tokens) largest = { id, tokens };
-    if (!flaggable) continue;
+    // ONE predicate with archivecontext's allFlagged selection (candidate.ts):
+    // flaggable = has extractable text in ANY part, not protected, not a
+    // receipt, at/above the floor. First-text-part-only checks here flagged
+    // messages the bulk call skips forever — the 2026-12-18 nudge loop.
+    const cand = allFlaggedCandidate(msg as SizableMessage, MEDIUM_PRIORITY_TOKENS);
+    if (!cand) continue;
+    if (!largestFlagged || cand.tokens > largestFlagged.tokens) {
+      largestFlagged = { id, tokens: cand.tokens };
+    }
     // Tag shows which measurement won (max rule) — keeps the line honest
     // without letting the two numbers diverge across digest vs tool.
     const est = estimateMessageTokens(msg as SizableMessage);
     const real = realMessageTokens(msg as SizableMessage) ?? 0;
     const tag = real > est ? "real" : "est";
-    if (tokens >= HIGH_PRIORITY_TOKENS) {
-      high.push(`[message ${id}] (~${tokens.toLocaleString()} tok, ${tag})`);
-    } else if (tokens >= MEDIUM_PRIORITY_TOKENS) {
-      medium.push(`[message ${id}] (~${tokens.toLocaleString()} tok, ${tag})`);
+    if (cand.tokens >= HIGH_PRIORITY_TOKENS) {
+      high.push(`[message ${id}] (~${cand.tokens.toLocaleString()} tok, ${tag})`);
+    } else {
+      medium.push(`[message ${id}] (~${cand.tokens.toLocaleString()} tok, ${tag})`);
     }
   }
   if (totalTokens <= 0) return null;
@@ -324,10 +326,13 @@ export function createContextCompressTransformHandler(
 
       // 1. Prune compressed messages (replace with synthetic placeholder).
       const pruned = replaceCompressedMessages(out.messages, sessionId, config);
-      // 2. Inject [message <id>] markers on the remaining messages.
-      injectMessageMarkers(pruned, compressedIds);
 
-      // 3. Priority nudge line after the last user message (deduped per turn).
+      // 2. Priority nudge line after the last user message (deduped per turn).
+      // Built BEFORE [message id] marker injection (2026-12-18 loop fix):
+      // markers add ~8 tok to every text part, which pushed borderline
+      // messages over the 500 floor in the digest while the tool measured
+      // them raw — a permanent flag the bulk call could never satisfy. The
+      // shared candidate predicate (candidate.ts) must judge raw text.
       // P3: read the durable registry citation from the DB first — this is
       // what keeps "archived N → fetch <registry>" visible after opencode
       // compaction has summarized the in-conversation pointers away.
@@ -345,6 +350,11 @@ export function createContextCompressTransformHandler(
           recordInjection(config, "context-compress", "nudge: " + nudge.slice(0, 120));
         }
       }
+
+      // 3. Inject [message <id>] markers on the remaining messages (after
+      // the nudge measured them — see above). The nudge message itself has
+      // no id, so it is skipped here.
+      injectMessageMarkers(pruned, compressedIds);
 
       // In-place mutation is REQUIRED: OpenCode core keeps the original
       // `messages` array reference after the hook fires (prompt.ts passes
