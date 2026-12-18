@@ -150,22 +150,67 @@ async function embedOne(session: InferenceSession, tok: Tokenizer, text: string,
   return Array.from(normalized);
 }
 
+/** Embedding memo (cost discipline 2026-12-18): embeddings are deterministic
+ * for a fixed model, and the Dream-RSI replay embeds the SAME query text once
+ * per strategy × revision (6 × 3 = 18× identical work per round). LRU-capped
+ * — 2,000 × 384 floats ≈ 6 MB worst case. */
+const EMBED_CACHE_MAX = 2_000;
+const embedCache = new Map<string, number[]>();
+
+function embedCached(text: string): number[] | undefined {
+  const hit = embedCache.get(text);
+  if (hit !== undefined) {
+    embedCache.delete(text);
+    embedCache.set(text, hit);
+  }
+  return hit;
+}
+
+function embedStore(text: string, vector: number[]): void {
+  if (embedCache.has(text)) embedCache.delete(text);
+  embedCache.set(text, vector);
+  while (embedCache.size > EMBED_CACHE_MAX) {
+    const oldest = embedCache.keys().next().value;
+    if (oldest === undefined) break;
+    embedCache.delete(oldest);
+  }
+}
+
+/** Test/reset hook (also used if the embedding model changes at runtime). */
+export function clearEmbedCache(): void {
+  embedCache.clear();
+}
+
 export async function generateEmbedding(text: string): Promise<number[]> {
+  const hit = embedCached(text);
+  if (hit !== undefined) return hit;
   const [sess, tok] = await Promise.all([getSession(), loadTokenizer()]);
-  return embedOne(sess, tok, text);
+  const vector = await embedOne(sess, tok, text);
+  embedStore(text, vector);
+  return vector;
 }
 
 export async function generateEmbeddings(texts: string[]): Promise<number[][]> {
   if (texts.length === 0) return [];
+  const out: Array<number[] | undefined> = texts.map(t => embedCached(t));
+  const missingIdx: number[] = [];
+  for (let i = 0; i < out.length; i++) if (out[i] === undefined) missingIdx.push(i);
+  if (missingIdx.length === 0) return out as number[][];
   const [sess, tok] = await Promise.all([getSession(), loadTokenizer()]);
-  if (texts.length <= 4) {
-    return Promise.all(texts.map(t => embedOne(sess, tok, t)));
+  if (missingIdx.length <= 4) {
+    await Promise.all(missingIdx.map(async i => {
+      const vector = await embedOne(sess, tok, texts[i]!);
+      embedStore(texts[i]!, vector);
+      out[i] = vector;
+    }));
+  } else {
+    for (const i of missingIdx) {
+      const vector = await embedOne(sess, tok, texts[i]!);
+      embedStore(texts[i]!, vector);
+      out[i] = vector;
+    }
   }
-  const results: number[][] = [];
-  for (const text of texts) {
-    results.push(await embedOne(sess, tok, text));
-  }
-  return results;
+  return out as number[][];
 }
 
 export function estimateTokens(text: string): number {
