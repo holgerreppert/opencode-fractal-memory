@@ -333,6 +333,7 @@ async function evaluateStrategy(
           rerankMode: strategy.rerankMode,
           intent: strategy.intent,
           projectName: store.projectName,
+          source: "dream-rsi-replay",
         });
         retrievedIds = results.map(r => r.node.id);
       }

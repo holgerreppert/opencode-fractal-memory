@@ -334,6 +334,7 @@ export function createMessagesTransformHandler(
                 query: userText,
                 candidates: candidates as unknown as StoredMemoryNode[],
                 topK: Math.min(3, candidates.length),
+                source: "messages-transform:learned",
               });
               if (ranked.length > 0) {
                 const ordered = bandPreservingTop(filtered, ranked.map(n => n.id), 3, 2);

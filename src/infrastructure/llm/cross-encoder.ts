@@ -82,9 +82,16 @@ export interface ScorePairsOutput {
 export async function scorePairs(
   query: string,
   candidates: Array<{ id: string; content: string }>,
-  topK: number
+  topK: number,
+  source?: string
 ): Promise<ScorePairsOutput> {
-  memLog("debug", "cross-encoder", "Scoring pairs", { queryLength: query.length, candidateCount: candidates.length, topK });
+  memLog("debug", "cross-encoder", "Scoring pairs", {
+    source: source ?? "unknown",
+    query,
+    queryLength: query.length,
+    candidateCount: candidates.length,
+    topK,
+  });
 
   const _start = performance.now();
   const [_session, tok] = await Promise.all([getSession(), loadTokenizer()]);
@@ -149,6 +156,8 @@ export async function scorePairs(
   const allScores = results.map(r => ({ id: r.id, score: r.score }));
   const totalTime = (performance.now() - _start).toFixed(1);
   memLog("info", "cross-encoder", "Scoring complete", {
+    source: source ?? "unknown",
+    query,
     candidateCount: candidates.length,
     topK,
     topScores: top.map(r => ({ id: r.id.slice(0, 12), score: r.score.toFixed(4) })),

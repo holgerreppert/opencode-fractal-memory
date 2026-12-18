@@ -12,6 +12,8 @@ export interface OllamaOptions {
   temperature?: number;
   seed?: number;
   strategy?: RerankStrategy;
+  /** Who triggered this rerank — logged so CPU hot paths self-explain. */
+  source?: string | undefined;
 }
 
 export async function chat(
@@ -54,12 +56,13 @@ export interface RerankOutput {
 async function rerankCrossEncoder(
   query: string,
   candidates: Array<{ id: string; label: string; content: string }>,
-  opts: { topK: number }
+  opts: { topK: number; source?: string | undefined }
 ): Promise<RerankOutput> {
   const out = await scorePairs(
     query,
     candidates.map(c => ({ id: c.id, content: c.content })),
-    opts.topK
+    opts.topK,
+    opts.source
   );
   return { results: out.topResults, allScores: out.allScores };
 }
@@ -74,11 +77,11 @@ export async function rerankDocuments(
   const topK = opts.topK ?? 5;
   const strategy: RerankStrategy = opts.strategy ?? "llm";
 
-  memLog("debug", "ollama", "[ollama] rerankDocuments called:", { model, baseUrl, strategy, candidateCount: candidates.length, topK });
+  memLog("debug", "ollama", "[ollama] rerankDocuments called:", { model, baseUrl, strategy, source: opts.source ?? "unknown", candidateCount: candidates.length, topK });
 
   if (strategy === "cross-encoder") {
     try {
-      return await rerankCrossEncoder(query, candidates, { topK });
+      return await rerankCrossEncoder(query, candidates, { topK, source: opts.source });
     } catch (err) {
       memLog("error", "ollama", "Cross-encoder rerank error:", { error: err instanceof Error ? err.message : err });
       const fallback = candidates.slice(0, topK).map(d => ({ id: d.id, score: 0 }));

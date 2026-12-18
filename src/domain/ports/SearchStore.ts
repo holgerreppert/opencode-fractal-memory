@@ -37,6 +37,8 @@ export interface HybridSearchOptions extends SearchFilter {
   rrfK?: number | undefined;
   rerank?: boolean | undefined;
   rerankMode?: "keyword" | "cross-encoder" | undefined;
+  /** Entry-point tag for rerank logging (memory-search / dream-rsi-replay / …). */
+  source?: string | undefined;
   bm25Scores?: Map<string, number> | undefined;
   temporalBoost?: { nodeIds: string[]; edgeType?: string; boostFactor?: number } | undefined;
   temporalHops?: number | undefined;

@@ -45,6 +45,8 @@ export async function searchNodes(
     rrfK?: number | undefined;
     rerank?: boolean | undefined;
     rerankMode?: "keyword" | "cross-encoder" | undefined;
+    /** Entry-point tag for rerank logging (memory-search / dream-rsi-replay / …). */
+    source?: string | undefined;
     featureWeights?: Partial<RankWeights> | undefined;
     temporalHops?: number | undefined;
     intent?: SearchIntent | undefined;
@@ -102,6 +104,7 @@ export async function searchNodes(
   if (opts.taskIntent !== undefined) options!.taskIntent = opts.taskIntent;
   if (opts.subtask !== undefined) options!.subtask = opts.subtask;
   if (opts.rerankMode !== undefined) options!.rerankMode = opts.rerankMode;
+  if (opts.source !== undefined) options!.source = opts.source;
   if (opts.featureWeights !== undefined) options!.featureWeights = opts.featureWeights;
 
   return store.searchByEmbedding(embedding, limit, options);

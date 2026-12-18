@@ -93,6 +93,7 @@ export async function searchByEmbedding(
     rrfK?: number | undefined;
     rerank?: boolean | undefined;
     rerankMode?: "keyword" | "cross-encoder" | undefined;
+    source?: string | undefined;
     bm25Scores?: Map<string, number> | undefined;
     projectName?: string | undefined;
     temporalBoost?: { nodeIds: string[]; edgeType?: string; boostFactor?: number } | undefined;
@@ -426,7 +427,13 @@ export async function searchByEmbedding(
   let finalResults = dedupedFinalNodes.slice(0, limit);
   if (doRerank && queryText.length > 0 && dedupedFinalNodes.length > 3) {
     const mode: RerankMode = options?.rerankMode ?? "keyword";
-    finalResults = await rerank({ mode, query: queryText, candidates: dedupedFinalNodes, topK: limit });
+    finalResults = await rerank({
+      mode,
+      query: queryText,
+      candidates: dedupedFinalNodes,
+      topK: limit,
+      source: options?.source ?? "search-by-embedding",
+    });
   }
 
   return finalResults;

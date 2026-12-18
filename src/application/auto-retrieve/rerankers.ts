@@ -24,6 +24,8 @@ export interface RerankDeps {
   currentSessionId?: { value: string } | undefined;
   ollama: MemConfig["ollama"];
   llmJudgeEnabled: boolean;
+  /** Origin of the rerank request — logged through to scorePairs (e.g. "auto-retrieve"). */
+  source?: string | undefined;
   log: (level: "debug" | "info" | "warn" | "error", msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -52,6 +54,7 @@ export async function rerankCandidates(
       model: ollama.model,
       topK: candidates.length,
       strategy: ollama.strategy ?? "llm",
+      source: deps.source ?? "auto-retrieve",
     });
 
     const idMap = new Map(candidates.map(c => [c.id, c]));

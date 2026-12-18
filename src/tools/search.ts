@@ -84,6 +84,7 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
         minUsefulness?: number;
         rerank?: boolean;
         rerankMode?: "keyword" | "cross-encoder";
+        source?: string;
         subtask?: MemorySubtask;
         taskIntent?: TaskIntent;
         projectName?: string;
@@ -101,6 +102,11 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
         const learned = await getActiveRerankMode(store);
         if (learned !== undefined) options.rerankMode = learned;
       }
+      options.source = args.rerank_mode !== undefined
+        ? "memory-search:arg"
+        : defaultRerankMode !== undefined
+          ? "memory-search:config"
+          : "memory-search:learned";
       if (args.subtask !== undefined) options.subtask = args.subtask as MemorySubtask;
       if (args.task_intent !== undefined) options.taskIntent = args.task_intent;
       if (args.min_level !== undefined) options.minLevel = args.min_level as MemoryNodeLevel;

@@ -9,6 +9,9 @@ export interface RerankInput {
   query: string;
   candidates: MemoryNode[];
   topK: number;
+  /** Entry-point tag logged through to scorePairs (e.g. "memory-search",
+   * "dream-rsi-replay", "messages-transform"). Defaults to "rerank". */
+  source?: string | undefined;
 }
 
 /**
@@ -17,11 +20,11 @@ export interface RerankInput {
  * `cross-encoder` runs the local ONNX model for precision (slow, async).
  */
 export async function rerank(input: RerankInput): Promise<MemoryNode[]> {
-  const { mode, query, candidates, topK } = input;
+  const { mode, query, candidates, topK, source } = input;
   if (mode === "off" || candidates.length <= topK) return candidates;
 
   if (mode === "cross-encoder") {
-    return rerankCrossEncoder(query, candidates, topK);
+    return rerankCrossEncoder(query, candidates, topK, source ?? "rerank");
   }
   return rerankKeyword(query, candidates, topK).map(r => ({ ...r.node, importance: r.finalScore }));
 }
