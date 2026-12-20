@@ -4,14 +4,14 @@ Plugin providing infinite context memory for OpenCode via SQLite, embeddings, an
 
 ## Architecture
 
-- **Layers**: domain ports (`src/domain/ports/` — interfaces only) ← infrastructure (`src/storage/`, `src/infrastructure/`) ← application logic (`src/application/`) ← plugin adapters (`src/plugin/hooks/`). Composition root at `src/infrastructure/composition-root.ts` wires everything.
-- **Storage**: SQLite (`~/.config/opencode/memory.db`), sqlite-vec brute-force `vec_distance_cosine` on `memory_nodes.embedding_blob` (cosine sim, `src/infrastructure/vector/sqlite-vec-adapter.ts`, `v0.1.9`; `hnsw-index.ts` kept as fallback), FTS5 (BM25)
-- **Hooks** (`tool.execute.before`/`after`, `experimental.chat.system.transform`, `experimental.chat.messages.transform`, `chat.message`, `event`): ~20 extracted handlers in `src/plugin/hooks/`, orchestrated by `src/plugin/hooks.ts`
-- **Round-end tasks**: opencode 2.x NEVER emits `session.idle`/`session.status`/`session.created` to plugins (proven via event-stream instrumentation `64a696d`) — the only reliable round-end signal is `session.execution.succeeded` with `{sessionID}` under `data`. `runIdleTasks(sessionId, properties, trigger)` (`src/plugin/hooks/events.ts`) funnels all idle tasks (intent capture, auto-lessons, auto-capture) behind 3 triggers — `session.idle`, `session.status{idle}`, `session.execution.succeeded` — with a 20 s per-session dedup so multiple signals in one round run once; `execution.succeeded` also end-stamps `session_metrics` `{endedAt, status:'completed'}` (V1 idle parity; rows created lazily by `incrementSessionToolCall`).
-- **V2-only entry (opencode 2.x)**: `src/plugin/index.ts` exports `default { id, setup }` — V1 dual-shape support removed 2026-10-22, V1 is never supported again. `setup(ctx)` registers hooks on domains (`ctx.tool.hook`, `ctx.session.hook`, `ctx.tool.transform`, `ctx.event.subscribe`); shared core built once in `createCore(directory, client)`. `@opencode-ai/plugin` dependency dropped — `src/tools/define-tool.ts` reimplements `tool()`/`tool.schema()` on root zod 4. Hook payload mapping in `src/plugin/registration.ts` (`raw.data ?? raw.properties` → flat `{type,properties}`), message normalization in `src/plugin/messages.ts`, internal hook contract in `src/plugin/hooks/types.ts` (`PluginHooks`). `src/plugin/session-api.ts` has `isUsableSessionID()` (requires `ses_` prefix — defensive hardening, never the startup popup's cause).
-- **Management app**: single server on `http://localhost:8788` (port = `management.sveltePort ?? management.port ?? 8788`), spawned as subprocess serving the Svelte UI (`frontend/build/`) + API. API at `src/management/routes.ts`. The legacy Alpine UI at `:8787` (`management/public/`) was removed 2026-10-01.
-- **Config**: `~/.config/opencode/opencode-mem.json`, Zod schema at `src/infrastructure/config/config.ts`
-- **Logging**: per-feature logs at `~/.config/opencode/logs/` — `memory-plugin.log`, `compress.log`, `sessionlog.log`, `graph.log`, `graph-usage.log` (`src/logging.ts`)
+- **Layers**: domain ports (`src/domain/ports/`, interfaces only) ← infrastructure (`src/storage/`, `src/infrastructure/`) ← application logic (`src/application/`) ← plugin adapters (`src/plugin/hooks/`); composition root `src/infrastructure/composition-root.ts`.
+- **Storage**: SQLite (`~/.config/opencode/memory.db`), sqlite-vec brute-force cosine on `memory_nodes.embedding_blob` (`src/infrastructure/vector/sqlite-vec-adapter.ts`; `hnsw-index.ts` fallback), FTS5 BM25.
+- **Hooks** (`tool.execute.before`/`after`, `experimental.chat.*.transform`, `chat.message`, `event`): ~20 handlers in `src/plugin/hooks/`, orchestrated by `src/plugin/hooks.ts`.
+- **Round-end signal**: opencode 2.x NEVER emits `session.idle`/`session.status` (proven `64a696d`) — the only reliable round-end hook is `session.execution.succeeded` with `{sessionID}` under `data`. `runIdleTasks(...)` (`src/plugin/hooks/events.ts`) runs intent capture / auto-lessons / auto-capture behind 3 triggers with 20 s per-session dedup and end-stamps `session_metrics`.
+- **Entry (V2-only)**: `src/plugin/index.ts` → `default { id, setup }` (V1 removed 2026-10-22, never again); `setup(ctx)` registers on domains, `createCore(directory, client)` builds the shared core once. Payload mapping `src/plugin/registration.ts`, message normalization `src/plugin/messages.ts`, hook contract `src/plugin/hooks/types.ts`, `isUsableSessionID()` (`ses_` prefix) in `src/plugin/session-api.ts`.
+- **Management app**: one server `http://localhost:8788` (port `management.sveltePort ?? management.port ?? 8788`) serving Svelte UI (`frontend/build/`) + API (`src/management/routes.ts`); legacy Alpine UI `:8787` removed 2026-10-01.
+- **Config**: `~/.config/opencode/opencode-mem.json`, Zod schema `src/infrastructure/config/config.ts`.
+- **Logging**: per-feature logs at `~/.config/opencode/logs/` — `memory-plugin.log`, `compress.log`, `sessionlog.log`, `graph.log`, `graph-usage.log` (`src/logging.ts`).
 
 ## Features (details: [docs/features.md](docs/features.md))
 
@@ -162,7 +162,7 @@ bun run test:coverage     # coverage run
 
 `memory(mode="drilldown", label="<label>")` to retrieve full context:
 
-**Project hub** — search `fact:opencode-fractal-memory-hub` FIRST: it maps the project's dynamic memory network (11 children covering storage/query layers, application core, auto-retrieve, ranking, code graph, hooks orchestration, management app, dev-install, config/logging, and the two architecture decisions). Static facts live in this file; the hub indexes the in-memory children.
+**Project hub** — search `fact:opencode-fractal-memory-hub` FIRST: it maps the project's dynamic memory network (11 children). Static facts live in this file; the hub indexes the in-memory children.
 
 | Label | Type | Why |
 |---|---|---|
