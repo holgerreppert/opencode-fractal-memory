@@ -4,6 +4,23 @@ import type { SqliteNode } from "./queries/base";
 import { rowToNode } from "./queries/base";
 import { withRetry } from "./utils";
 import { getHNSWIndex } from "../infrastructure/vector/hnsw-index";
+import { removeBM25Index } from "./queries/search-helpers";
+import { queryDeleteLinks } from "./queries/links";
+import { queryDeleteTemporalEdgesForNode } from "./queries/temporal-edges";
+
+/**
+ * Bulk-delete rows referencing node ids — the per-id `deleteNode` path does
+ * this (links, temporal edges, BM25); the raw bulk DELETEs below used to skip
+ * it and leak orphans (audit 2026-12-20: 11 bm25_index + 11 bm25_doc_stats +
+ * 2 temporal_edges orphans from expired/pruned nodes).
+ */
+function purgeDependentRows(db: Database, ids: string[]): void {
+  for (const id of ids) {
+    queryDeleteLinks(db, id);
+    queryDeleteTemporalEdgesForNode(db, id);
+    removeBM25Index(db, id);
+  }
+}
 
 export async function getExpiredNodes(
   getDb: (scope: MemoryScope) => Promise<Database>,
@@ -38,10 +55,15 @@ export async function deleteExpiredNodes(
   for (const s of scopes) {
     const db = await getDb(s);
     const projectFilter = projectName !== undefined && s === "project";
-    const sql = `DELETE FROM memory_nodes WHERE expires_at IS NOT NULL AND expires_at <= ? AND (type IS NULL OR type != 'skill')${projectFilter ? " AND project_name = ?" : ""}`;
+    const where = `expires_at IS NOT NULL AND expires_at <= ? AND (type IS NULL OR type != 'skill')${projectFilter ? " AND project_name = ?" : ""}`;
     const params: (string | number)[] = [Date.now()];
     if (projectFilter) params.push(projectName);
-    const result = db.run(sql, params);
+    // Collect ids first so dependent rows (BM25, links, temporal edges) can be
+    // purged — a bare DELETE FROM memory_nodes leaked orphans.
+    const ids = (db.query(`SELECT id FROM memory_nodes WHERE ${where}`).all(...params) as { id: string }[]).map((r) => r.id);
+    if (ids.length === 0) continue;
+    const result = db.run(`DELETE FROM memory_nodes WHERE ${where}`, params);
+    purgeDependentRows(db, ids);
     deleted += Number(result.changes);
   }
 
@@ -113,6 +135,7 @@ export async function pruneNodes(
       const db = await deps.getDb(s);
       const placeholders = ids.map(() => "?").join(",");
       await withRetry(() => db.run(`DELETE FROM memory_nodes WHERE id IN (${placeholders})`, ids));
+      purgeDependentRows(db, ids);
       for (const id of ids) {
         await hnsw.removeNode(s, id);
       }

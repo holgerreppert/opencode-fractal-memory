@@ -241,3 +241,56 @@ describe("pruneNodes", () => {
     expect(result.prunable[0].projectName).toBe("project-a");
   });
 });
+
+describe("dependent-row cleanup on bulk deletes", () => {
+  function seedDependents(db: Database, id: string): void {
+    db.run("INSERT INTO bm25_index (term, node_id, frequency, scope) VALUES ('sterm', ?, 1, 'project')", [id]);
+    db.run("INSERT INTO bm25_doc_stats (node_id, token_count, scope) VALUES (?, 5, 'project')", [id]);
+    db.run("INSERT INTO memory_links (source_id, target_label) VALUES (?, 'other-label')", [id]);
+    db.run(
+      "INSERT INTO temporal_edges (id, source_node_id, target_node_id, edge_type, scope, created_at) VALUES ('te-x-' || ?, ?, 'b-del', 'causes', 'project', 1)",
+      [id, id],
+    );
+  }
+  function countDependents(db: Database, id: string): number {
+    const one = (sql: string) => (db.query(sql).get(id) as { c: number }).c;
+    return (
+      one("SELECT COUNT(*) c FROM bm25_index WHERE node_id = ?") +
+      one("SELECT COUNT(*) c FROM bm25_doc_stats WHERE node_id = ?") +
+      one("SELECT COUNT(*) c FROM memory_links WHERE source_id = ?") +
+      one("SELECT COUNT(*) c FROM temporal_edges WHERE source_node_id = ?")
+    );
+  }
+
+  test("deleteExpiredNodes purges BM25, links and temporal edges for deleted nodes", async () => {
+    const { db, getDb, insertNode } = setup();
+    insertNode({ id: "exp-1", expiresAt: Date.now() - 1000 });
+    insertNode({ id: "keep-1" });
+    seedDependents(db, "exp-1");
+    seedDependents(db, "keep-1");
+
+    const deleted = await deleteExpiredNodes(getDb, "project");
+    expect(deleted).toBe(1);
+    expect(countDependents(db, "exp-1")).toBe(0);
+    expect(countDependents(db, "keep-1")).toBe(4);
+  });
+
+  test("pruneNodes purges BM25, links and temporal edges for pruned nodes", async () => {
+    const { db, getDb, insertNode } = setup();
+    const old = Date.now() - 200 * 24 * 60 * 60 * 1000;
+    insertNode({ id: "stale-1", updatedAt: old, accessCount: 0, importance: 0.1, type: "fact" });
+    insertNode({ id: "keep-2" });
+    seedDependents(db, "stale-1");
+    seedDependents(db, "keep-2");
+
+    const listNodes = async () => [
+      makeNode({ id: "stale-1", updatedAt: new Date(old), importance: 0.1, accessCount: 0 }),
+      makeNode({ id: "keep-2", importance: 0.5 }),
+    ];
+
+    const { pruned } = await pruneNodes({ getDb, listNodes }, "project", { dryRun: false, minImportance: 0.5 });
+    expect(pruned).toBe(1);
+    expect(countDependents(db, "stale-1")).toBe(0);
+    expect(countDependents(db, "keep-2")).toBe(4);
+  });
+});

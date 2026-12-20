@@ -177,12 +177,5 @@ bun run test:coverage     # coverage run
 | `feat:injection-visibility-dashboard-persist` | implementation | Silent injections → injection_metrics |
 | `knowledge:management-app-architecture` | knowledge | Management app structure, API, tabs |
 | `implementation-plan` | howto | Graph tool implementation plan |
-| `plan:memory-categorization-improvements` | plan | Memory categorization improvement plan |
-| `bug:three-bugs-2026-06-15` | fix | Three bugs fixed + root causes |
-| `file:src/plugin/hooks.ts` | file | Hook wiring — all features |
-| `file:src/management/routes.ts` | file | All API routes |
-| `file:src/tools/graph.ts` | file | Shared graph tool (plugin + MCP) |
-| `file:src/tui.tsx` | file | TUI sidebar (Fractal Memory box) |
-| `plan:project-hub-as-dynamic-agents-md-2026-09-06` | plan | Project hub as dynamic AGENTS.md plan (B1 always-inject vs B2/B3) |
 
 Full release history: [CHANGELOG.md](CHANGELOG.md) — single source of truth, not duplicated here.

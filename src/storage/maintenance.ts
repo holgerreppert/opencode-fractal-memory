@@ -157,3 +157,21 @@ export async function rebuildHNSWIndex(
   const rss = Math.round(process.memoryUsage().rss / 1024 / 1024);
   memLog("info", "hnsw", "HNSW index rebuilt", { nodes: nodes.length, globalNodes: rebuildStats.globalNodes, projectNodes: rebuildStats.projectNodes, rssMB: rss });
 }
+
+/**
+ * One-off/periodic hygiene: delete index rows whose node no longer exists.
+ * Bulk delete paths used to skip index cleanup (fixed in expiration.ts
+ * 2026-12-20); this sweeps any residue they left behind. Read-only w.r.t.
+ * memory_nodes — only orphaned index rows are removed.
+ */
+export function purgeOrphanIndexRows(db: Database): { bm25Index: number; bm25DocStats: number; memoryLinks: number; temporalEdges: number } {
+  const count = (sql: string): number => Number(db.run(sql).changes);
+  return {
+    bm25Index: count("DELETE FROM bm25_index WHERE node_id NOT IN (SELECT id FROM memory_nodes)"),
+    bm25DocStats: count("DELETE FROM bm25_doc_stats WHERE node_id NOT IN (SELECT id FROM memory_nodes)"),
+    memoryLinks: count("DELETE FROM memory_links WHERE source_id NOT IN (SELECT id FROM memory_nodes)"),
+    temporalEdges: count(
+      "DELETE FROM temporal_edges WHERE source_node_id NOT IN (SELECT id FROM memory_nodes) OR target_node_id NOT IN (SELECT id FROM memory_nodes)",
+    ),
+  };
+}
