@@ -209,6 +209,10 @@ export interface MemConfig {
     markers: boolean;
     digest: boolean;
   } | undefined;
+  /** Subagent injection gate (2026-12-21): false (default) = no context
+   * injections (seed rules, auto-retrieve, digest lines, …) in subagent
+   * sessions; true = gate off, subagents get injections like any session. */
+  subagentInjections: boolean;
   ranking?: {
     featureWeights: {
       semantic: number;
@@ -639,6 +643,7 @@ const DEFAULT_CONFIG: MemConfig = {
     markers: true,
     digest: true,
   },
+  subagentInjections: false,
   ranking: {
     featureWeights: {
       semantic: 0.45,
@@ -822,6 +827,7 @@ const MemConfigSchema = z.object({
   errorPruning: ErrorPruningSchema.optional(),
   autoInjection: AutoInjectionSchema.optional(),
   injectionVisibility: InjectionVisibilitySchema.optional(),
+  subagentInjections: z.boolean().default(false),
   ranking: RankingSchema.optional(),
   contextCompression: ContextCompressionSchema.optional(),
   dreamRsi: DreamRsiSchema.optional(),

@@ -387,3 +387,137 @@ describe("resolveProjectDirectory", () => {
     expect(resolveProjectDirectory({ directory: "/home/user" })).toBe("/home/user");
   });
 });
+
+describe("subagent context gate", () => {
+  function ctxWithSessionGet(get: (input: { sessionID: string }) => Promise<unknown>) {
+    const mock = createMockCtx();
+    const ctx = mock.ctx as unknown as {
+      session: Record<string, unknown>;
+      sessionHooks: Map<string, (event: unknown) => Promise<void> | void>;
+    };
+    ctx.session["get"] = get;
+    return { mock, hooks: mock.sessionHooks };
+  }
+
+  const contextEvent = () => ({
+    sessionID: "ses_child",
+    system: [{ type: "text", text: "base" }],
+    messages: [],
+    options: {},
+  });
+
+  test("skips system and messages handlers for a child session", async () => {
+    const systemCalls: number[] = [];
+    const messageCalls: number[] = [];
+    const { mock, hooks } = ctxWithSessionGet(async () => ({ parentID: "ses_parent" }));
+
+    await registerPlugin(mock.ctx as never, {
+      handlers: {
+        system: async (event) => {
+          systemCalls.push(event.system.length);
+          event.system.push("injected");
+        },
+        messages: async () => {
+          messageCalls.push(1);
+        },
+      },
+      toolMap: {},
+      dispose: async () => {},
+    });
+
+    const event = contextEvent();
+    await hooks.get("context")?.(event);
+
+    expect(systemCalls).toHaveLength(0);
+    expect(messageCalls).toHaveLength(0);
+    // System prompt untouched.
+    expect(event.system).toEqual([{ type: "text", text: "base" }]);
+  });
+
+  test("runs handlers for a primary session", async () => {
+    const systemCalls: number[] = [];
+    const { mock, hooks } = ctxWithSessionGet(async () => ({}));
+
+    await registerPlugin(mock.ctx as never, {
+      handlers: {
+        system: async (event) => {
+          systemCalls.push(event.system.length);
+          event.system.push("injected");
+        },
+      },
+      toolMap: {},
+      dispose: async () => {},
+    });
+
+    const event = contextEvent();
+    await hooks.get("context")?.(event);
+
+    expect(systemCalls).toEqual([1]);
+    expect(event.system).toHaveLength(2);
+  });
+
+  test("options handler still runs for a child session", async () => {
+    const optionCalls: number[] = [];
+    const { mock, hooks } = ctxWithSessionGet(async () => ({ parentID: "ses_parent" }));
+
+    await registerPlugin(mock.ctx as never, {
+      handlers: {
+        options: async () => {
+          optionCalls.push(1);
+        },
+        system: async (event) => {
+          event.system.push("injected");
+        },
+      },
+      toolMap: {},
+      dispose: async () => {},
+    });
+
+    const event = contextEvent();
+    await hooks.get("context")?.(event);
+
+    expect(optionCalls).toEqual([1]);
+    expect(event.system).toHaveLength(1);
+  });
+
+  test("subagentInjections: true disables the gate", async () => {
+    const systemCalls: number[] = [];
+    const { mock, hooks } = ctxWithSessionGet(async () => ({ parentID: "ses_parent" }));
+
+    await registerPlugin(mock.ctx as never, {
+      handlers: {
+        system: async (event) => {
+          systemCalls.push(event.system.length);
+        },
+      },
+      toolMap: {},
+      subagentInjections: true,
+      dispose: async () => {},
+    });
+
+    const event = contextEvent();
+    await hooks.get("context")?.(event);
+
+    expect(systemCalls).toEqual([1]);
+  });
+
+  test("gate is fail-open when session.get is missing", async () => {
+    const systemCalls: number[] = [];
+    const mock = createMockCtx();
+
+    await registerPlugin(mock.ctx as never, {
+      handlers: {
+        system: async (event) => {
+          systemCalls.push(event.system.length);
+        },
+      },
+      toolMap: {},
+      dispose: async () => {},
+    });
+
+    const event = contextEvent();
+    await mock.sessionHooks.get("context")?.(event);
+
+    expect(systemCalls).toEqual([1]);
+  });
+});

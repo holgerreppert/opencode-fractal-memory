@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import { memLog } from "../logging";
+import { createSubagentGate } from "./hooks/subagent-gate";
 import type { ToolDefinition } from "../tools/define-tool";
 import type {
   CompactionEvent,
@@ -41,7 +42,13 @@ export interface PluginContext {
   session: {
     prompt: (input: Record<string, unknown>) => Promise<unknown>;
     context?: (input: Record<string, unknown>) => Promise<unknown>;
+    /** Session metadata (Session.Info: parentID, agent, fork) — drives the subagent gate. */
+    get?: (input: { sessionID: string }) => Promise<unknown>;
     hook: (name: string, cb: (event: never) => Promise<void> | void) => Promise<{ dispose: () => Promise<void> }>;
+  };
+  /** Agent metadata (Agent.Info: mode) — subagent-gate fallback signal. */
+  agent?: {
+    get?: (input: { agentID: string }) => Promise<unknown>;
   };
   tool: {
     hook: (name: string, cb: (event: never) => Promise<void> | void) => Promise<{ dispose: () => Promise<void> }>;
@@ -176,6 +183,12 @@ function applyMessageViews(entries: readonly MessageEntry[]): RuntimeMessage[] {
 export interface PluginSetup {
   handlers: PluginHooks;
   toolMap: Record<string, ToolDefinition>;
+  /**
+   * Inject context into subagent sessions too (config `subagentInjections`,
+   * default false). When false — the default — the context hook skips every
+   * system/messages injection for sessions the subagent gate identifies.
+   */
+  subagentInjections?: boolean | undefined;
   /** Shared teardown (stop management server, close store). */
   dispose: () => Promise<void>;
 }
@@ -279,6 +292,17 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
   }
 
   // ---- session.context (system + messages + options) ----------------------
+  // Subagent sessions get no context injections (seed rules, auto-retrieve,
+  // digest lines, …) unless config `subagentInjections` is on. `options`
+  // (generation params) still runs — it injects no context.
+  const isSubagent =
+    setup.subagentInjections === true
+      ? undefined
+      : createSubagentGate({
+          sessionGet: ctx.session.get?.bind(ctx.session),
+          agentGet: ctx.agent?.get?.bind(ctx.agent),
+        });
+
   if (handlers.system || handlers.messages || handlers.options) {
     const reg = await ctx.session.hook(
       "context",
@@ -292,7 +316,14 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
           model?: { providerID: string; id: string };
         };
 
-        if (handlers.system) {
+        const gated = isSubagent ? await isSubagent(e.sessionID) : false;
+        if (gated && (handlers.system || handlers.messages)) {
+          memLog("debug", "registration", "subagent context injection skipped", {
+            sessionID: e.sessionID,
+          });
+        }
+
+        if (handlers.system && !gated) {
           const system = (e.system ?? []).map((p) => p.text ?? "");
           const pluginEvent: SystemEvent = { sessionID: e.sessionID, system };
           await handlers.system(pluginEvent);
@@ -305,7 +336,7 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
           e.system = merged;
         }
 
-        if (handlers.messages) {
+        if (handlers.messages && !gated) {
           const views = toMessageViews(e.messages ?? []);
           const pluginEvent: MessagesEvent = {
             sessionID: e.sessionID,

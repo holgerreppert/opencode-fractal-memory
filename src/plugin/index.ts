@@ -39,6 +39,8 @@ interface Core {
   toolMap: Record<string, import("../tools/define-tool").ToolDefinition>;
   composedMessage: (event: PromptEvent) => Promise<void>;
   composedMessagesTransform: (event: MessagesEvent) => Promise<void>;
+  /** Subagent gate config (false = gate injections for child sessions). */
+  subagentInjections: boolean;
   dispose: () => Promise<void>;
 }
 
@@ -239,6 +241,8 @@ async function createCore(directory: string, session: SessionApi): Promise<Core>
     toolMap,
     composedMessage,
     composedMessagesTransform,
+    /** Subagent gate config (false = gate injections for child sessions). */
+    subagentInjections: memConfig.subagentInjections ?? false,
     dispose,
   };
 }
@@ -262,6 +266,7 @@ async function setupPlugin(ctx: PluginContext): Promise<() => Promise<void>> {
       "messages": core.composedMessagesTransform,
     },
     toolMap: core.toolMap,
+    subagentInjections: core.subagentInjections,
     dispose: async () => {
       if (released) return;
       released = true;
