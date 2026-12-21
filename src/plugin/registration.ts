@@ -323,6 +323,26 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
           });
         }
 
+        // Gated sessions also lose our tools: a small local model facing the
+        // full plugin tool surface (memory/context/learn/…) tries to use them
+        // mid-task and derails (lfm3:1.7b retest, 2026-12-21). The context
+        // hook's `tools` map is writable and only affects the outgoing call.
+        if (gated && e.tools) {
+          let removed = 0;
+          for (const id of Object.keys(toolMap)) {
+            if (id in e.tools) {
+              delete e.tools[id];
+              removed++;
+            }
+          }
+          if (removed > 0) {
+            memLog("debug", "registration", "subagent tool list stripped", {
+              sessionID: e.sessionID,
+              removed,
+            });
+          }
+        }
+
         if (handlers.system && !gated) {
           const system = (e.system ?? []).map((p) => p.text ?? "");
           const pluginEvent: SystemEvent = { sessionID: e.sessionID, system };

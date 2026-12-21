@@ -521,3 +521,72 @@ describe("subagent context gate", () => {
     expect(systemCalls).toEqual([1]);
   });
 });
+
+describe("subagent tool strip", () => {
+  function ctxWithSessionGet(get: (input: { sessionID: string }) => Promise<unknown>) {
+    const mock = createMockCtx();
+    const ctx = mock.ctx as unknown as { session: Record<string, unknown> };
+    ctx.session["get"] = get;
+    return { mock, hooks: mock.sessionHooks };
+  }
+
+  test("removes plugin tools from the context event for a child session", async () => {
+    const { mock, hooks } = ctxWithSessionGet(async () => ({ parentID: "ses_parent" }));
+
+    await registerPlugin(mock.ctx as never, {
+      handlers: { options: async () => {} },
+      toolMap: { memory: {} as never, context: {} as never },
+      dispose: async () => {},
+    });
+
+    const event = {
+      sessionID: "ses_child",
+      system: [],
+      messages: [],
+      options: {},
+      tools: { memory: {}, context: {}, read: {}, shell: {} },
+    };
+    await hooks.get("context")?.(event);
+
+    // Plugin tools gone, foreign tools untouched.
+    expect(event.tools).toHaveProperty("shell");
+    expect(event.tools).not.toHaveProperty("memory");
+    expect(event.tools).not.toHaveProperty("context");
+    // `read` is NOT ours — it must survive.
+    expect(event.tools).toHaveProperty("read");
+  });
+
+  test("keeps all tools for a primary session", async () => {
+    const { mock, hooks } = ctxWithSessionGet(async () => ({}));
+
+    await registerPlugin(mock.ctx as never, {
+      handlers: { options: async () => {} },
+      toolMap: { memory: {} as never },
+      dispose: async () => {},
+    });
+
+    const event = {
+      sessionID: "ses_primary",
+      system: [],
+      messages: [],
+      options: {},
+      tools: { memory: {}, shell: {} },
+    };
+    await hooks.get("context")?.(event);
+
+    expect(Object.keys(event.tools).sort()).toEqual(["memory", "shell"]);
+  });
+
+  test("tolerates a missing tools map", async () => {
+    const { mock, hooks } = ctxWithSessionGet(async () => ({ parentID: "ses_parent" }));
+
+    await registerPlugin(mock.ctx as never, {
+      handlers: { options: async () => {} },
+      toolMap: { memory: {} as never },
+      dispose: async () => {},
+    });
+
+    const event = { sessionID: "ses_child", system: [], messages: [], options: {} };
+    await expect(hooks.get("context")?.(event)).resolves.toBeUndefined();
+  });
+});
