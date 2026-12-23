@@ -159,6 +159,32 @@ export async function queryGetNodeByLabelFull(db: Database, scope: MemoryScope, 
   return { ...rowToNode(row), accessCount: row.access_count + 1 };
 }
 
+/** Batch by-id fetch (mirrors getNodeByLabel default: expired excluded, no access-count bump). */
+export async function queryGetNodesByIds(db: Database, ids: string[], now = Date.now()): Promise<MemoryNode[]> {
+  if (ids.length === 0) return [];
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = db.query(
+    `SELECT * FROM memory_nodes WHERE id IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ?)`,
+  ).all(...ids, now) as SqliteNode[];
+  return rows.map(rowToNode);
+}
+
+/** Batch by-label fetch within one scope (mirrors getNodeByLabel default: expired excluded, no access-count bump). Invalid labels are skipped — the caller falls back to a synthetic candidate for them. */
+export async function queryGetNodesByLabels(db: Database, scope: MemoryScope, labels: string[], includeExpired = false): Promise<MemoryNode[]> {
+  const safeLabels: string[] = [];
+  for (const l of labels) {
+    try { safeLabels.push(validateLabel(l)); } catch { /* skip invalid — caller handles as not-found */ }
+  }
+  if (safeLabels.length === 0) return [];
+  const placeholders = safeLabels.map(() => "?").join(",");
+  const sql = includeExpired
+    ? `SELECT * FROM memory_nodes WHERE scope = ? AND label IN (${placeholders})`
+    : `SELECT * FROM memory_nodes WHERE scope = ? AND label IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ?)`;
+  const params: (string | number)[] = includeExpired ? [scope, ...safeLabels] : [scope, ...safeLabels, Date.now()];
+  const rows = db.query(sql).all(...params) as SqliteNode[];
+  return rows.map(rowToNode);
+}
+
 export async function queryGetNodeByPrefix(db: Database, prefix: string): Promise<MemoryNode | null> {
   const rows = db.query("SELECT * FROM memory_nodes WHERE id LIKE ?").all(`${prefix}%`) as SqliteNode[];
   

@@ -172,14 +172,13 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
         let mmrItems = finalItems;
 
         if (finalItems.length > maxInject) {
-          // Batch-fetch embeddings for MMR diversity
+          // Batch-fetch embeddings for MMR diversity — ONE query per DB, not one getNode per item.
           const embeddings = new Map<string, number[]>();
-          const fetchPromises = finalItems.slice(0, 20).map(async (item) => {
-            if (embeddings.has(item.id)) return;
-            const node = await store.getNode(item.id).catch(() => null);
-            if (node?.embedding) embeddings.set(item.id, node.embedding);
-          });
-          await Promise.all(fetchPromises);
+          const mmrIds = [...new Set(finalItems.slice(0, 20).map(i => i.id))];
+          const mmrNodes = await store.getNodesByIds(mmrIds).catch(() => []);
+          for (const node of mmrNodes) {
+            if (node.embedding) embeddings.set(node.id, node.embedding);
+          }
 
           mmrItems = selectMMR(finalItems, embeddings, maxInject);
 

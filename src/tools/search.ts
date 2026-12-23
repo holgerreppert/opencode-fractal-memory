@@ -210,6 +210,9 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
           const content = n.summary || n.content.slice(0, 300);
           return `### [L${n.level}]${catTag}${domainTag} ${label} - ${matchPct}% match${parentInfo}${linkInfo}\n${content}${content.length >= 300 ? "..." : ""}`;
         }),
+        // Machine-readable candidate index: lets auto-retrieve hydrate nodes by id in one
+        // batch instead of regex-parsing labels + N label lookups. Invisible-ish HTML comment.
+        `<!--memory-search-index:${JSON.stringify(nodes.map(n => ({ id: n.id, label: n.label ?? n.id.slice(0, 8) })))}-->`,
         "",
         "Use memory(mode=\"drilldown\", label=\"...\") to see full content of any node.",
         "Use memory(mode=\"temporal_edges\", node_id=\"...\") to explore conversation flow.",

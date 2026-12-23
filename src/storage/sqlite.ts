@@ -9,7 +9,7 @@ import type { MemoryNode, MemoryScope, MemoryNodeLevel, MemoryNodeType, MemoryCa
 import { bumpNodeIntentVector } from "./queries/node-intent";
 import type { MemoryStore } from "../domain/ports/MemoryStore";
 import type { SearchResult, SearchFilter, BM25SearchOptions, TextSearchOptions } from "../domain/ports/SearchStore";
-import { queryListNodes, queryListProjectNames, queryGetNodeByLabel, queryGetNodeByLabelFull, queryGetNodeByPrefix, queryCreateNode, queryUpdateNode, queryDeleteNode } from "./queries/nodes";
+import { queryListNodes, queryListProjectNames, queryGetNodeByLabel, queryGetNodeByLabelFull, queryGetNodeByPrefix, queryGetNodesByIds, queryGetNodesByLabels, queryCreateNode, queryUpdateNode, queryDeleteNode } from "./queries/nodes";
 import { querySearchText, querySearchBM25 } from "./queries/node-search";
 import { queryStoreLinks, queryUpdateLinksForNewNode, queryGetLinks, queryDeleteLinks } from "./queries/links";
 import { queryCreateTemporalEdge, queryGetTemporalEdges, queryExpandWithTemporalEdges, queryDeleteTemporalEdgesForNode } from "./queries/temporal-edges";
@@ -124,6 +124,32 @@ class SqliteMemoryStore implements MemoryStore {
   async getNodeByLabel(scope: MemoryScope, label: string, includeExpired = false): Promise<MemoryNode> {
     const db = await this.getDb(scope);
     return queryGetNodeByLabelFull(db, scope, label, includeExpired);
+  }
+
+  async getNodesByLabels(labels: string[]): Promise<MemoryNode[]> {
+    if (labels.length === 0) return [];
+    const unique = [...new Set(labels)];
+    // Global preferred, then project — mirrors the old per-label getNodeByLabel loop (2 queries total).
+    const globalNodes = await queryGetNodesByLabels(await this.getDb("global"), "global", unique);
+    const byLabel = new Map<string, MemoryNode>();
+    for (const n of globalNodes) if (n.label && !byLabel.has(n.label)) byLabel.set(n.label, n);
+    const missing = unique.filter(l => !byLabel.has(l));
+    if (missing.length > 0) {
+      const projectNodes = await queryGetNodesByLabels(await this.getDb("project"), "project", missing);
+      for (const n of projectNodes) if (n.label && !byLabel.has(n.label)) byLabel.set(n.label, n);
+    }
+    return unique.map(l => byLabel.get(l)).filter((n): n is MemoryNode => n !== undefined);
+  }
+
+  async getNodesByIds(ids: string[]): Promise<MemoryNode[]> {
+    if (ids.length === 0) return [];
+    const now = Date.now();
+    const [globalNodes, projectNodes] = await Promise.all([
+      queryGetNodesByIds(await this.getDb("global"), ids, now),
+      queryGetNodesByIds(await this.getDb("project"), ids, now),
+    ]);
+    // One query per DB instead of one per id (was N+1 in parseCandidates / MMR hydration).
+    return [...globalNodes, ...projectNodes];
   }
 
   async getNodeByPrefix(prefix: string): Promise<MemoryNode | null> {
