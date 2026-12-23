@@ -213,6 +213,10 @@ export interface MemConfig {
    * injections (seed rules, auto-retrieve, digest lines, …) in subagent
    * sessions; true = gate off, subagents get injections like any session. */
   subagentInjections: boolean;
+  /** Agent names exempt from the subagent gate (both context injections and
+   * tool strip) — for trusted worker subagents such as `qwen-memory` that
+   * need the plugin's own tools (memory, project_hub) to do their job. */
+  subagentExemptAgents: string[];
   ranking?: {
     featureWeights: {
       semantic: number;
@@ -644,6 +648,7 @@ const DEFAULT_CONFIG: MemConfig = {
     digest: true,
   },
   subagentInjections: false,
+  subagentExemptAgents: [],
   ranking: {
     featureWeights: {
       semantic: 0.45,
@@ -828,6 +833,7 @@ const MemConfigSchema = z.object({
   autoInjection: AutoInjectionSchema.optional(),
   injectionVisibility: InjectionVisibilitySchema.optional(),
   subagentInjections: z.boolean().default(false),
+  subagentExemptAgents: z.array(z.string()).default([]),
   ranking: RankingSchema.optional(),
   contextCompression: ContextCompressionSchema.optional(),
   dreamRsi: DreamRsiSchema.optional(),

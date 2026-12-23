@@ -41,6 +41,8 @@ interface Core {
   composedMessagesTransform: (event: MessagesEvent) => Promise<void>;
   /** Subagent gate config (false = gate injections for child sessions). */
   subagentInjections: boolean;
+  /** Gate-exempt agent names (trusted workers like qwen-memory). */
+  subagentExemptAgents: string[];
   dispose: () => Promise<void>;
 }
 
@@ -243,6 +245,8 @@ async function createCore(directory: string, session: SessionApi): Promise<Core>
     composedMessagesTransform,
     /** Subagent gate config (false = gate injections for child sessions). */
     subagentInjections: memConfig.subagentInjections ?? false,
+    /** Gate-exempt agent names (trusted workers like qwen-memory). */
+    subagentExemptAgents: memConfig.subagentExemptAgents ?? [],
     dispose,
   };
 }
@@ -267,6 +271,7 @@ async function setupPlugin(ctx: PluginContext): Promise<() => Promise<void>> {
     },
     toolMap: core.toolMap,
     subagentInjections: core.subagentInjections,
+    subagentExemptAgents: core.subagentExemptAgents,
     dispose: async () => {
       if (released) return;
       released = true;

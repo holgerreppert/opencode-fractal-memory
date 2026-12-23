@@ -189,6 +189,9 @@ export interface PluginSetup {
    * system/messages injection for sessions the subagent gate identifies.
    */
   subagentInjections?: boolean | undefined;
+  /** Agent names exempt from the subagent gate (config
+   * `subagentExemptAgents`) — trusted workers that need plugin tools. */
+  subagentExemptAgents?: string[] | undefined;
   /** Shared teardown (stop management server, close store). */
   dispose: () => Promise<void>;
 }
@@ -301,6 +304,7 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
       : createSubagentGate({
           sessionGet: ctx.session.get?.bind(ctx.session),
           agentGet: ctx.agent?.get?.bind(ctx.agent),
+          exemptAgents: setup.subagentExemptAgents,
         });
 
   if (handlers.system || handlers.messages || handlers.options) {
@@ -316,7 +320,8 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
           model?: { providerID: string; id: string };
         };
 
-        const gated = isSubagent ? await isSubagent(e.sessionID) : false;
+        const decision = isSubagent ? await isSubagent(e.sessionID) : undefined;
+        const gated = decision?.gated ?? false;
         if (gated && (handlers.system || handlers.messages)) {
           memLog("debug", "registration", "subagent context injection skipped", {
             sessionID: e.sessionID,
@@ -327,7 +332,10 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
         // full plugin tool surface (memory/context/learn/…) tries to use them
         // mid-task and derails (lfm3:1.7b retest, 2026-12-21). The context
         // hook's `tools` map is writable and only affects the outgoing call.
-        if (gated && e.tools) {
+        // Exempt workers (config `subagentExemptAgents`, e.g. qwen-memory)
+        // keep the tools — they are the retrieval path — but stay gated for
+        // context injections above.
+        if (gated && !decision?.exempt && e.tools) {
           let removed = 0;
           for (const id of Object.keys(toolMap)) {
             if (id in e.tools) {

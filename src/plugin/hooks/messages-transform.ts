@@ -203,6 +203,9 @@ export function createMessagesTransformHandler(
   // injected exactly once per session, then makes room for the next-best
   // candidates on later turns.
   const injectedPerSession = new Map<string, Set<string>>();
+  // Last memory-context injection per session — enforces the documented
+  // autoRetrieve.injectionCooldownMs rate limit (0 = disabled).
+  const lastInjectionAt = new Map<string, number>();
   const pendingJudge = new Map<string, Map<string, PendingInjection>>();
   const turnBySession = new Map<string, number>();
   // OpenCode re-fires chat.messages.transform on every tool-loop LLM request
@@ -263,7 +266,25 @@ export function createMessagesTransformHandler(
           seen = new Set<string>();
           injectedPerSession.set(sessionId, seen);
           if (injectedPerSession.size > 32) {
-            injectedPerSession.delete(injectedPerSession.keys().next().value as string);
+            const evicted = injectedPerSession.keys().next().value as string;
+            injectedPerSession.delete(evicted);
+            lastInjectionAt.delete(evicted);
+          }
+          // Restart-proof dedup: the in-memory ledger alone let the same node
+          // be injected 50×+ in one long-lived session (in-memory resets on
+          // every plugin/OpenCode restart — injection_metrics forensics on
+          // ses_df26a7…: top node 51× across days). Seed from persisted
+          // post-rerank ids so "once per session" survives restarts.
+          // Fail-open: any error → in-memory-only dedup (also covers test
+          // stores that don't implement the API).
+          try {
+            const prior = await store.getInjectionNodeIds(sessionId, 200);
+            for (const id of prior) seen.add(id);
+            if (prior.length > 0) {
+              memLog("debug", "messages-transform", "Hydrated injection dedup from history", { sessionId, count: prior.length });
+            }
+          } catch {
+            // fail-open: dedup degrades to in-memory only
           }
         }
         let pending = pendingJudge.get(sessionId);
@@ -303,6 +324,19 @@ export function createMessagesTransformHandler(
         }
 
         if (filtered.length === 0) return;
+
+        // Rate limit (autoRetrieve.injectionCooldownMs, default 30s): at most
+        // one memory-context injection per window per session. Judging above
+        // already ran; only new injection is deferred. Zod defaults the value
+        // to 30000; 0 disables the limit.
+        const cooldownMs = arConfig.injectionCooldownMs ?? 30000;
+        if (cooldownMs > 0) {
+          const lastAt = lastInjectionAt.get(sessionId);
+          if (lastAt !== undefined && Date.now() - lastAt < cooldownMs) {
+            memLog("debug", "messages-transform", "Injection cooldown active, deferring", { sessionId, cooldownMs });
+            return;
+          }
+        }
 
         // Learned strategy application (Dream-RSI loop closure): when replay
         // has crowned a rerank strategy, reorder the drilldown candidates by
@@ -367,6 +401,7 @@ export function createMessagesTransformHandler(
             pending.set(r.node.id, { label: r.node.label ?? r.node.id, turn });
           }
         }
+        lastInjectionAt.set(sessionId, Date.now());
         const marker = injectionMarker(config, "memory-context", `${injectedNodes.length} node(s), phase=${phase}`) + "\n";
         const body = `${marker}[Relevant context from memory]\n${memoryBlock}`;
         recordInjection(config, "memory-context", `${injectedNodes.length} node(s): ${injectedNodes.map(r => r.node?.label ?? r.node?.id).join(", ")} (phase=${phase})`);

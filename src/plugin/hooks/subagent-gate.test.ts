@@ -6,31 +6,31 @@ function sessionReturning(info: unknown) {
 }
 
 describe("createSubagentGate", () => {
-  test("open (false) when no session.get is available", async () => {
+  test("open (gated:false) when no session.get is available", async () => {
     const gate = createSubagentGate({});
-    expect(await gate("ses_x")).toBe(false);
+    expect(await gate("ses_x")).toEqual({ gated: false, exempt: false });
   });
 
   test("open for empty sessionID", async () => {
     const gate = createSubagentGate({ sessionGet: sessionReturning({ parentID: "ses_p" }) });
-    expect(await gate("")).toBe(false);
+    expect((await gate("")).gated).toBe(false);
   });
 
-  test("closed (true) when parentID is set", async () => {
+  test("closed (gated:true) when parentID is set", async () => {
     const gate = createSubagentGate({ sessionGet: sessionReturning({ parentID: "ses_p" }) });
-    expect(await gate("ses_child")).toBe(true);
+    expect(await gate("ses_child")).toEqual({ gated: true, exempt: false });
   });
 
   test("open for a primary session (no parentID)", async () => {
     const gate = createSubagentGate({ sessionGet: sessionReturning({}) });
-    expect(await gate("ses_primary")).toBe(false);
+    expect((await gate("ses_primary")).gated).toBe(false);
   });
 
   test("forks are never gated even with parentID", async () => {
     const gate = createSubagentGate({
       sessionGet: sessionReturning({ parentID: "ses_p", fork: { sessionID: "ses_p", boundary: "x" } }),
     });
-    expect(await gate("ses_fork")).toBe(false);
+    expect((await gate("ses_fork")).gated).toBe(false);
   });
 
   test("closed when agent mode is subagent (no parentID)", async () => {
@@ -38,7 +38,7 @@ describe("createSubagentGate", () => {
       sessionGet: sessionReturning({ agent: "lfm3-test" }),
       agentGet: async () => ({ mode: "subagent" }),
     });
-    expect(await gate("ses_agentonly")).toBe(true);
+    expect((await gate("ses_agentonly")).gated).toBe(true);
   });
 
   test("open when agent mode is not subagent", async () => {
@@ -46,7 +46,7 @@ describe("createSubagentGate", () => {
       sessionGet: sessionReturning({ agent: "build" }),
       agentGet: async () => ({ mode: "primary" }),
     });
-    expect(await gate("ses_build")).toBe(false);
+    expect((await gate("ses_build")).gated).toBe(false);
   });
 
   test("fail-open when session lookup throws", async () => {
@@ -55,7 +55,7 @@ describe("createSubagentGate", () => {
         throw new Error("boom");
       },
     });
-    expect(await gate("ses_err")).toBe(false);
+    expect(await gate("ses_err")).toEqual({ gated: false, exempt: false });
   });
 
   test("fail-open when agent lookup throws but parentID decides", async () => {
@@ -65,7 +65,7 @@ describe("createSubagentGate", () => {
         throw new Error("boom");
       },
     });
-    expect(await gate("ses_child2")).toBe(true);
+    expect((await gate("ses_child2")).gated).toBe(true);
   });
 
   test("result is cached per session (one lookup only)", async () => {
@@ -76,8 +76,50 @@ describe("createSubagentGate", () => {
         return { parentID: "ses_p" };
       },
     });
-    expect(await gate("ses_c")).toBe(true);
-    expect(await gate("ses_c")).toBe(true);
+    expect((await gate("ses_c")).gated).toBe(true);
+    expect((await gate("ses_c")).gated).toBe(true);
     expect(calls).toBe(1);
+  });
+
+  test("exempt agent stays gated for injections but keeps tools", async () => {
+    const gate = createSubagentGate({
+      sessionGet: sessionReturning({ parentID: "ses_p", agent: "qwen-memory" }),
+      exemptAgents: ["qwen-memory"],
+    });
+    expect(await gate("ses_exempt")).toEqual({ gated: true, exempt: true });
+  });
+
+  test("exemption applies to the mode==='subagent' fallback too", async () => {
+    const gate = createSubagentGate({
+      sessionGet: sessionReturning({ agent: "qwen-memory" }),
+      agentGet: async () => ({ mode: "subagent" }),
+      exemptAgents: ["qwen-memory"],
+    });
+    expect(await gate("ses_exempt2")).toEqual({ gated: true, exempt: true });
+  });
+
+  test("non-exempt agent is neither exempt when another agent is listed", async () => {
+    const gate = createSubagentGate({
+      sessionGet: sessionReturning({ parentID: "ses_p", agent: "lfm3-test" }),
+      exemptAgents: ["qwen-memory"],
+    });
+    expect(await gate("ses_other")).toEqual({ gated: true, exempt: false });
+  });
+
+  test("exemption needs an agent name — parentID-only session stays fully gated", async () => {
+    const gate = createSubagentGate({
+      sessionGet: sessionReturning({ parentID: "ses_p" }),
+      exemptAgents: ["qwen-memory"],
+    });
+    expect(await gate("ses_noagent")).toEqual({ gated: true, exempt: false });
+  });
+
+  test("exempt flag is never set on an ungated session", async () => {
+    const gate = createSubagentGate({
+      sessionGet: sessionReturning({ agent: "qwen-memory" }),
+      agentGet: async () => ({ mode: "primary" }),
+      exemptAgents: ["qwen-memory"],
+    });
+    expect(await gate("ses_primary2")).toEqual({ gated: false, exempt: false });
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setSystemTime } from "bun:test";
 import { createMessagesTransformHandler } from "./messages-transform";
 import type { MemoryStore } from "../../storage/sqlite";
 import type { MemConfig } from "../../infrastructure/config/config";
@@ -43,6 +43,8 @@ function makeMockStore(): MemoryStore {
         score: 0.85,
       },
     ],
+    getInjectionNodeIds: async () => [],
+    logInjectionMetrics: async () => {},
   } as unknown as MemoryStore;
 }
 
@@ -284,6 +286,152 @@ describe("createMessagesTransformHandler", () => {
     const out2 = makeOutput();
     await transform({ sessionID: "ses_test", messages: out2.messages });
     expect(out2.messages.length).toBe(4);
+  });
+
+  test("hydrates dedup from persisted injection history (survives restart)", async () => {
+    // Simulates a plugin restart: the in-memory seen-set is empty, but the
+    // store still knows node-1 was injected earlier in this session.
+    const store = makeMockStore();
+    (store as unknown as { getInjectionNodeIds: (s: string, l?: number) => Promise<string[]> }).getInjectionNodeIds =
+      async () => ["node-1"];
+    const config = makeConfig();
+    const handler = createMessagesTransformHandler(store, config, { value: "ses-hydrate" });
+
+    const output = {
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        { role: "user", parts: [{ type: "text", text: "tell me about test memory" }] },
+      ],
+    };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+
+    const injected = output.messages.find(m => m.parts[0]?.text?.includes("<memory_context>"));
+    expect(injected).toBeDefined();
+    // node-1 comes back from history → only node-2 may be injected.
+    expect(injected!.parts[0]!.text).toContain("test:memory-2");
+    expect(injected!.parts[0]!.text).not.toContain("test:memory-1");
+  });
+
+  test("dedup hydration fails open when the history read throws", async () => {
+    const store = makeMockStore();
+    (store as unknown as { getInjectionNodeIds: () => Promise<string[]> }).getInjectionNodeIds =
+      async () => { throw new Error("db locked"); };
+    const config = makeConfig();
+    const handler = createMessagesTransformHandler(store, config, { value: "ses-hydrate-fail" });
+
+    const output = {
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        { role: "user", parts: [{ type: "text", text: "tell me about test memory" }] },
+      ],
+    };
+    await handler["messages"]!({ sessionID: "ses_test", messages: output.messages });
+
+    const injected = output.messages.find(m => m.parts[0]?.text?.includes("<memory_context>"));
+    expect(injected).toBeDefined();
+    expect(injected!.parts[0]!.text).toContain("test:memory-1");
+  });
+
+  test("injectionCooldownMs defers a second injection until the window passes", async () => {
+    // Fresh candidates each turn (different query → drilldown cache miss).
+    let call = 0;
+    const store = {
+      drilldownQuery: async () => {
+        call += 1;
+        const id = call <= 1 ? "node-a" : "node-b";
+        return [{
+          node: {
+            id,
+            label: `note:${id}`,
+            content: `Fresh context node ${id} for the current question.`,
+            type: "note",
+            importance: 0.8,
+            usefulnessScore: 3,
+          },
+          score: 0.95,
+        }];
+      },
+      getInjectionNodeIds: async () => [],
+      logInjectionMetrics: async () => {},
+    } as unknown as MemoryStore;
+    const config = makeConfig({ autoRetrieve: { enabled: true, injectionCooldownMs: 30000 } });
+    const handler = createMessagesTransformHandler(store, config, { value: "ses-cooldown" });
+    const transform = handler["messages"]!;
+
+    const makeOutput = (n: number) => ({
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        { role: "user", parts: [{ type: "text", text: `turn number ${n} with a fresh question` }] },
+      ],
+    });
+
+    // Turn 1: injects node-a and starts the window.
+    const out1 = makeOutput(1);
+    await transform({ sessionID: "ses_test", messages: out1.messages });
+    expect(out1.messages.length).toBe(4);
+
+    // Turn 2 (same session, new candidates): inside the window → deferred.
+    const out2 = makeOutput(2);
+    await transform({ sessionID: "ses_test", messages: out2.messages });
+    expect(out2.messages.length).toBe(3);
+
+    // Past the window → node-b injects.
+    try {
+      setSystemTime(Date.now() + 31_000);
+      const out3 = makeOutput(3);
+      await transform({ sessionID: "ses_test", messages: out3.messages });
+      expect(out3.messages.length).toBe(4);
+      expect(out3.messages[2]!.parts[0]!.text).toContain("note:node-b");
+    } finally {
+      setSystemTime(); // restore the real clock
+    }
+  });
+
+  test("injectionCooldownMs: 0 disables the rate limit", async () => {
+    let call = 0;
+    const store = {
+      drilldownQuery: async () => {
+        call += 1;
+        const id = call <= 1 ? "node-a" : "node-b";
+        return [{
+          node: {
+            id,
+            label: `note:${id}`,
+            content: `Fresh context node ${id} for the current question.`,
+            type: "note",
+            importance: 0.8,
+            usefulnessScore: 3,
+          },
+          score: 0.95,
+        }];
+      },
+      getInjectionNodeIds: async () => [],
+      logInjectionMetrics: async () => {},
+    } as unknown as MemoryStore;
+    const config = makeConfig({ autoRetrieve: { enabled: true, injectionCooldownMs: 0 } });
+    const handler = createMessagesTransformHandler(store, config, { value: "ses-cooldown-off" });
+    const transform = handler["messages"]!;
+
+    const makeOutput = (n: number) => ({
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        { role: "user", parts: [{ type: "text", text: `turn number ${n} with a fresh question` }] },
+      ],
+    });
+
+    const out1 = makeOutput(1);
+    await transform({ sessionID: "ses_test", messages: out1.messages });
+    expect(out1.messages.length).toBe(4);
+
+    // No cooldown → the fresh candidate injects immediately.
+    const out2 = makeOutput(2);
+    await transform({ sessionID: "ses_test", messages: out2.messages });
+    expect(out2.messages.length).toBe(4);
+    expect(out2.messages[2]!.parts[0]!.text).toContain("note:node-b");
   });
 
   test("excludes research-type nodes from auto-injection by default", async () => {
