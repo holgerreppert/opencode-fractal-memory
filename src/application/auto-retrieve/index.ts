@@ -1,15 +1,17 @@
-import { rerankCandidates, rerankStrategyLabel, toGateInput, type RerankedItem } from "./rerankers";
+import { rerankStrategyLabel, toGateInput, type RerankedItem } from "./rerankers";
 import {
   findMemorySearchResult,
   extractLastAgentQuery,
   extractLastAgentReasoning,
   extractFooterLines,
+  isSubstantiveQuery,
   type MessagesHook,
 } from "./messages";
 import { parseCandidates } from "./candidates";
 import type { MemConfig } from "../../infrastructure/config/config";
 import type { MemoryStore } from "../../storage/sqlite";
 import type { SessionApi } from "../../plugin/session-api";
+import { unionCandidates, wideRetrieve, resolveOrdered } from "./phase4";
 
 import { computeGate } from "../gate";
 import { selectMMR } from "../mmr";
@@ -24,6 +26,7 @@ export interface AutoRetrieveDeps {
   log: (level: "debug" | "info" | "warn" | "error", msg: string, data?: Record<string, unknown>) => void;
 }
 
+
 export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, MessagesHook> {
   const { store, config, session, currentSessionId, log } = deps;
   const ollamaConfig = config.ollama;
@@ -33,8 +36,17 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
     currentSessionId,
     ollama: ollamaConfig,
     llmJudgeEnabled,
+    kRerank: config.autoRetrieve?.kRerank ?? 20,
     log,
   };
+
+  // Query-refinement storm guard (RAG efficiency review #3): an "uncertain"
+  // gate (delta < 0.15) is common, and one refine = LLM rewrite + BM25
+  // re-search + full re-rerank + re-gate ≈ 2× pipeline latency on the hot
+  // path. Budget: at most one refinement per session — past it the first
+  // gate result stands (fail-open; thresholds and gate logic untouched).
+  const REFINE_BUDGET_PER_SESSION = 1;
+  const refineUsed = new Map<string, number>();
 
   if (!config.autoRetrieve?.enabled) {
     return {};
@@ -62,13 +74,27 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
       });
 
       try {
-        const candidates = await parseCandidates(memoryResult.part.text, store);
+        // Per-stage timings → injection_metrics.stage_timings (measure before
+        // optimizing; see RAG efficiency review). Integer-ish ms via one decimal.
+        const ms = (t: number) => Math.round((performance.now() - t) * 10) / 10;
+
+        const tHydrate = performance.now();
+        const parsed = await parseCandidates(memoryResult.part.text, store);
+        const hydrateMs = ms(tHydrate);
+
+        // Phase 4 ⑥⑦ wide-retrieve: supplementary hybrid search unioned
+        // with the parsed candidates (dedupe by id).
+        const wideQuery = extractLastAgentQuery(messages) ?? agentReasoning.slice(0, 200);
+        const extra = await wideRetrieve(store, wideQuery, config.autoRetrieve?.candidateCount ?? 30, config.ranking?.featureWeights);
+        const candidates = unionCandidates(parsed, extra);
         if (candidates.length < 2) {
           log("debug", "memory-rerank: Not enough candidates to rerank", { count: candidates.length });
           return;
         }
 
-        let ordered: RerankedItem[] = await rerankCandidates(rerankDeps, agentReasoning, candidates);
+        const tRerank = performance.now();
+        let ordered: RerankedItem[] = await resolveOrdered(rerankDeps, wideQuery, candidates);
+        const rerankMs = ms(tRerank);
 
         if (ordered.length === 0) return;
 
@@ -76,7 +102,9 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
         const candidateMap = new Map(candidates.map(c => [c.id, c]));
 
         // 1. Injection Gate
+        const tGate = performance.now();
         const gateResult = computeGate(toGateInput(ordered, candidateMap));
+        const gateMs = ms(tGate);
 
         log("info", "memory-rerank: Gate result", {
           totalCandidates: ordered.length,
@@ -87,20 +115,41 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
 
         let finalItems = gateResult.selected;
 
-        // 2. Query Refinement (if gate says uncertain)
-        if (gateResult.uncertain && session) {
-          log("info", "memory-rerank: Gate uncertain, attempting query refinement");
-
-          const originalQuery = extractLastAgentQuery(messages) ?? agentReasoning.slice(0, 200);
-          const rewritten = await rewriteQuery(session, event.model, {
-            originalQuery,
-            reasoningContext: agentReasoning,
-            topLabels: ordered.slice(0, 3).map(i => i.label),
-            topScores: ordered.slice(0, 3).map(i => i.score),
+        // 2. Query Refinement (if gate says uncertain, and the per-session
+        // refinement budget still allows it — storm guard, efficiency #3)
+        let refineMs: number | undefined;
+        const refineSid = currentSessionId?.value ?? "default";
+        const refineUsedCount = refineUsed.get(refineSid) ?? 0;
+        if (gateResult.uncertain && session && refineUsedCount >= REFINE_BUDGET_PER_SESSION) {
+          log("info", "memory-rerank: Refinement budget exhausted, keeping gate result", {
+            used: refineUsedCount,
+            budget: REFINE_BUDGET_PER_SESSION,
           });
+        }
+        if (gateResult.uncertain && session && refineUsedCount < REFINE_BUDGET_PER_SESSION) {
+          if (refineUsed.size > 64) {
+            const oldest = refineUsed.keys().next().value;
+            if (oldest !== undefined) refineUsed.delete(oldest);
+          }
+          refineUsed.set(refineSid, refineUsedCount + 1);
+          log("info", "memory-rerank: Gate uncertain, attempting query refinement");
+          const tRefine = performance.now();
+
+          // Content-free queries (injection-quality decision 2026-12-24):
+          // acks/meta-continue carry no retrieval signal — skip the rewrite
+          // (and its re-search) and keep the original order. Fails open:
+          // unrecognized text stays substantive → normal path.
+          const rewritten = isSubstantiveQuery(wideQuery)
+            ? await rewriteQuery(session, event.model, {
+                originalQuery: wideQuery,
+                reasoningContext: agentReasoning,
+                topLabels: ordered.slice(0, 3).map(i => i.label),
+                topScores: ordered.slice(0, 3).map(i => i.score),
+              })
+            : null;
 
           if (rewritten) {
-            log("info", "memory-rerank: Rewrote query", { original: originalQuery.slice(0, 80), rewritten });
+            log("info", "memory-rerank: Rewrote query", { original: wideQuery.slice(0, 80), rewritten });
 
             // Re-search with rewritten query via BM25 (no embedding needed)
             const { searchNodes } = await import("../search");
@@ -108,6 +157,7 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
             const newResults = await searchNodes(store, generateEmbedding, rewritten, {
               mode: "bm25",
               limit: 30,
+              featureWeights: config.ranking?.featureWeights,
             });
 
             if (newResults.length >= 2) {
@@ -124,8 +174,9 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
                 level: r.node.level,
               }));
 
-              // Re-rerank with the same method
-              const newOrdered = await rerankCandidates(rerankDeps, agentReasoning, newCandidates);
+              // Re-resolve with Phase 4 caps (pre-gate skip rule + kRerank
+              // narrow-rerank cap) instead of reranking everything.
+              const newOrdered = await resolveOrdered(rerankDeps, wideQuery, newCandidates);
               const newCandidateMap = new Map(newCandidates.map(c => [c.id, c]));
 
               // Re-apply gate on refined results
@@ -150,6 +201,7 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
               }
             }
           }
+          refineMs = ms(tRefine);
         }
 
         if (finalItems.length === 0) {
@@ -170,8 +222,10 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
           }
         } catch { /* use static fallback */ }
         let mmrItems = finalItems;
+        let mmrMs: number | undefined;
 
         if (finalItems.length > maxInject) {
+          const tMmr = performance.now();
           // Batch-fetch embeddings for MMR diversity — ONE query per DB, not one getNode per item.
           const embeddings = new Map<string, number[]>();
           const mmrIds = [...new Set(finalItems.slice(0, 20).map(i => i.id))];
@@ -181,6 +235,7 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
           }
 
           mmrItems = selectMMR(finalItems, embeddings, maxInject);
+          mmrMs = ms(tMmr);
 
           log("info", "memory-rerank: MMR selected", {
             before: finalItems.length,
@@ -211,6 +266,14 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
             rerankScores: scores,
             rerankStrategy: strategy,
             rerankDurationMs: Date.now() - pipelineStart,
+            stageTimings: {
+              hydrate: hydrateMs,
+              rerank: rerankMs,
+              gate: gateMs,
+              ...(refineMs !== undefined ? { refine: refineMs } : {}),
+              ...(mmrMs !== undefined ? { mmr: mmrMs } : {}),
+              total: Date.now() - pipelineStart,
+            },
             injectedNodeTypes: nodeTypes,
             injectedContent: mmrItems.slice(0, 10).map(i => ({
               label: i.label,

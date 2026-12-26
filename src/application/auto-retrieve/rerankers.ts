@@ -26,8 +26,13 @@ export interface RerankDeps {
   llmJudgeEnabled: boolean;
   /** Origin of the rerank request — logged through to scorePairs (e.g. "auto-retrieve"). */
   source?: string | undefined;
+  /** Top-k for the Phase 4 ⑥⑦ narrow rerank (tail beyond k is dropped before the gate). */
+  kRerank?: number | undefined;
   log: (level: "debug" | "info" | "warn" | "error", msg: string, data?: Record<string, unknown>) => void;
 }
+
+/** Phase 4 ⑥⑦: uniform pre-truncation cap at the rerankCandidates() boundary. */
+const MAX_RERANK_CONTENT_CHARS = 500;
 
 export function rerankStrategyLabel(deps: RerankDeps): string {
   if (deps.ollama?.enabled) return deps.ollama.strategy ?? "ollama";
@@ -38,8 +43,14 @@ export function rerankStrategyLabel(deps: RerankDeps): string {
 export async function rerankCandidates(
   deps: RerankDeps,
   query: string,
-  candidates: Candidate[],
+  rawCandidates: Candidate[],
 ): Promise<RerankedItem[]> {
+  // Phase 4 ⑥⑦: uniform ~500-char pre-truncation at the rerankCandidates()
+  // boundary (covers initial + refine reranks).
+  const candidates: Candidate[] = rawCandidates.map(c => ({
+    ...c,
+    content: c.content.slice(0, MAX_RERANK_CONTENT_CHARS),
+  }));
   const ollama = deps.ollama;
   if (ollama?.enabled) {
     deps.log("info", "memory-rerank: Sending to Ollama for reranking", {

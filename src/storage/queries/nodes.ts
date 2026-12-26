@@ -410,19 +410,24 @@ export async function queryUpdateNode(
   id: string,
   updates: Partial<Pick<MemoryNode, "content" | "summary" | "keywords" | "level" | "parentIds" | "importance" | "type" | "category" | "supertype" | "domain" | "tags" | "source" | "metadata" | "embedding" | "embeddingSegments" | "sticky" | "ttlDays" | "confidence" | "verificationCount" | "usefulnessScore" | "timesHelpful" | "derivedFrom" | "derivation" | "status" | "validFrom" | "validUntil" | "supersedesId" | "contentHash" | "subtask">>
 ): Promise<void> {
-  // Auto-generate summary/keywords if content changes and they were not explicitly provided (mandatory short summary)
-  if (updates.content !== undefined && updates.summary === undefined && updates.keywords === undefined) {
-    const existing = db.query("SELECT label, summary FROM memory_nodes WHERE id = ?").get(id) as { label: string | null; summary: string | null } | null;
-    const labelForKw = existing?.label ?? null;
-    (updates as unknown as Record<string, unknown>).summary = generateFallbackSummary(updates.content as string);
-    (updates as unknown as Record<string, unknown>).keywords = generateFallbackKeywords(updates.content as string, labelForKw, updates.summary as unknown as string);
-  } else if (updates.content !== undefined && updates.summary === undefined) {
-    (updates as unknown as Record<string, unknown>).summary = generateFallbackSummary(updates.content as string);
-  } else if (updates.content !== undefined && updates.keywords === undefined) {
-    const existing = db.query("SELECT label, summary FROM memory_nodes WHERE id = ?").get(id) as { label: string | null; summary: string | null } | null;
-    const labelForKw = existing?.label ?? null;
-    const summaryForKw = (updates.summary as string | null) ?? existing?.summary ?? null;
-    (updates as unknown as Record<string, unknown>).keywords = generateFallbackKeywords(updates.content as string, labelForKw, summaryForKw);
+  // Summary: regenerate when content changes and no summary was provided
+  // (mandatory short summary). Keywords follow a FILL-IF-MISSING policy
+  // (decision 2026-12-24, policy "a"): curated keywords are never clobbered
+  // by a content-only update — they are generated only when the row has none.
+  if (updates.content !== undefined) {
+    if (updates.summary === undefined) {
+      (updates as unknown as Record<string, unknown>).summary = generateFallbackSummary(updates.content as string);
+    }
+    if (updates.keywords === undefined) {
+      const existing = db.query("SELECT label, summary, keywords FROM memory_nodes WHERE id = ?").get(id) as { label: string | null; summary: string | null; keywords: string | null } | null;
+      const existingKeywords = existing?.keywords;
+      const hasCuratedKeywords = existingKeywords != null && existingKeywords.trim() !== "";
+      if (!hasCuratedKeywords) {
+        const labelForKw = existing?.label ?? null;
+        const summaryForKw = (updates.summary as string | null) ?? existing?.summary ?? null;
+        (updates as unknown as Record<string, unknown>).keywords = generateFallbackKeywords(updates.content as string, labelForKw, summaryForKw);
+      }
+    }
   }
   const setClauses: string[] = ["updated_at = ?"];
   const params: (string | number | Buffer | null)[] = [Date.now()];

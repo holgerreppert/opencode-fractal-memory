@@ -252,7 +252,7 @@
 					{#each chart.points as p, i (i)}
 						<circle cx={p.x} cy={p.y} r="4" class={p.strategyId === 'cross-encoder' ? 'fill-success-500' : 'fill-primary-500'} />
 					{/each}
-					{#each chart.reverts as m (m.ts)}
+					{#each chart.reverts as m, i (m.ts + '-' + i)}
 						<g>
 							<title>{m.label}</title>
 							<line x1={m.x} y1={chart.padT} x2={m.x} y2={chart.padT + chart.chartH} stroke="#f87171" stroke-width="1" stroke-dasharray="4 4" />
@@ -260,7 +260,7 @@
 							<line x1={m.x - 5} y1={chart.padT + 17} x2={m.x + 5} y2={chart.padT + 7} stroke="#f87171" stroke-width="2" />
 						</g>
 					{/each}
-					{#each chart.switchMarks as m (m.ts)}
+					{#each chart.switchMarks as m, i (m.ts + '-' + i)}
 						<g>
 							<title>{m.label}</title>
 							<polygon
@@ -285,7 +285,7 @@
 					<div class="text-xs opacity-70">No activity recorded yet</div>
 				{:else}
 					<div class="space-y-2">
-						{#each timeline as item (`${item.ts}-${item.type}`)}
+						{#each timeline as item, i (`${item.ts}-${item.type}-${i}`)}
 							<div class="flex items-center gap-2 text-xs border-b border-surface-200 dark:border-surface-700 pb-2">
 								<span class="opacity-60 w-16 shrink-0">{ago(item.ts)}</span>
 								{#if item.type === 'replay'}

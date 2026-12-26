@@ -787,4 +787,18 @@ export const MIGRATIONS: Migration[] = [
       try { db.run("CREATE INDEX IF NOT EXISTS idx_intent_message ON intent_lines(message_id)"); } catch { /* ignore */ }
     },
   },
+  {
+    version: 41,
+    name: "add-stage-timings",
+    up: (db) => {
+      // Per-stage latency JSON ({"search":12.4,"rerank":88.1,...}) — the
+      // "measure before optimizing" prerequisite for the RAG efficiency
+      // review (injection path is latency-sensitive: blocks first token).
+      try {
+        const tableInfo = db.query("PRAGMA table_info(injection_metrics)").all() as { name: string }[];
+        const existing = new Set(tableInfo.map(c => c.name));
+        if (!existing.has("stage_timings")) db.run("ALTER TABLE injection_metrics ADD COLUMN stage_timings TEXT");
+      } catch { /* table may not exist yet */ }
+    },
+  },
 ];

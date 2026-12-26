@@ -7,7 +7,7 @@ Plugin providing infinite context memory for OpenCode via SQLite, embeddings, an
 - **Layers**: domain ports (`src/domain/ports/`, interfaces only) ← infrastructure (`src/storage/`, `src/infrastructure/`) ← application logic (`src/application/`) ← plugin adapters (`src/plugin/hooks/`); composition root `src/infrastructure/composition-root.ts`.
 - **Storage**: SQLite (`~/.config/opencode/memory.db`), sqlite-vec brute-force cosine on `memory_nodes.embedding_blob` (`src/infrastructure/vector/sqlite-vec-adapter.ts`; `hnsw-index.ts` fallback), FTS5 BM25.
 - **Hooks** (`tool.execute.before`/`after`, `experimental.chat.*.transform`, `chat.message`, `event`): ~20 handlers in `src/plugin/hooks/`, orchestrated by `src/plugin/hooks.ts`.
-- **Round-end signal**: opencode 2.x NEVER emits `session.idle`/`session.status` (proven `64a696d`) — the only reliable round-end hook is `session.execution.succeeded` with `{sessionID}` under `data`. `runIdleTasks(...)` (`src/plugin/hooks/events.ts`) runs intent capture / auto-lessons / auto-capture behind 3 triggers with 20 s per-session dedup and end-stamps `session_metrics`.
+- **Round-end signal**: opencode 2.x NEVER emits `session.idle`/`session.status` (proven `64a696d`) — the only reliable round-end hook is `session.execution.succeeded` with `{sessionID}` under `data`. `runIdleTasks(...)` (`src/plugin/hooks/events.ts`) runs intent capture (records EVERY `intent:` line per turn — `extractIntentLines`, dedupe `(message_id, raw_text)`) / auto-lessons / auto-capture behind 3 triggers with 20 s per-session dedup and end-stamps `session_metrics`.
 - **Entry (V2-only)**: `src/plugin/index.ts` → `default { id, setup }` (V1 removed 2026-10-22, never again); `setup(ctx)` registers on domains, `createCore(directory, client)` builds the shared core once. Payload mapping `src/plugin/registration.ts`, message normalization `src/plugin/messages.ts`, hook contract `src/plugin/hooks/types.ts`, `isUsableSessionID()` (`ses_` prefix) in `src/plugin/session-api.ts`.
 - **Management app**: one server `http://localhost:8788` (port `management.sveltePort ?? management.port ?? 8788`) serving Svelte UI (`frontend/build/`) + API (`src/management/routes.ts`); legacy Alpine UI `:8787` removed 2026-10-01.
 - **Config**: `~/.config/opencode/opencode-mem.json`, Zod schema `src/infrastructure/config/config.ts`.
@@ -24,7 +24,8 @@ Index only — read `docs/features.md` before editing a feature's implementation
 | Re-read elimination | `tool.execute.after` for `read` — delivery MUST live in `tool.after` (`tool.before` drops `output`) | `src/application/re-read-elimination.ts` |
 | Auto graph hints | `tool.execute.after` for grep/glob/search + shell queries → `# Also in code graph:` block | `src/plugin/hooks/graph-search-hint.ts` |
 | Auto-skeletonize | `tool.execute.after` for `read` ≥ `autoSkeletonizeMinLines` (default 300) | `src/plugin/hooks/graph-context.ts` |
-| Auto-retrieve | `experimental.chat.messages.transform` — rerank pipeline, pressure-aware injection thresholds | `src/application/auto-retrieve/` |
+| Auto-retrieve | P1 `experimental.chat.messages.transform` auto-inject (pressure-aware thresholds, normalized cache key, hydrate∥search overlap) + P2 `memory_search` rerank rewrite (fail-closed gate, refine budget 1/session, Phase 4 ⑥⑦: wide-retrieve union + pre-gate skip rule + kRerank cap + 500-char pre-truncation); per-stage `stage_timings` (v41) | `src/application/auto-retrieve/`, `src/plugin/hooks/messages-transform.ts` |
+| Subagent gate | `session.context` — gated child sessions skip ALL injection handlers + strip `setup.toolMap` tools; fail-open `createSubagentGate` (cached parentID/agent mode, forks never gated); `subagentExemptAgents` = tools-only exemption; `subagentInjections` default false = gate ON | `src/plugin/hooks/subagent-gate.ts` |
 | Injection visibility | `[memory-plugin:*]` markers + per-turn digest + `injection_metrics` persistence | `src/application/injection-visibility.ts`, `src/plugin/hooks/injection-digest.ts` |
 | Memory categorization | `type` → category/supertype; intent-aware search boosting (debug/read/edit) | `src/storage/search.ts` |
 | Dot nodes | `type:"dot"` — sticky, embedding skipped; diagrams browsed, not retrieved | `src/storage/queries/nodes.ts`, `src/tools/core.ts` |
@@ -32,9 +33,9 @@ Index only — read `docs/features.md` before editing a feature's implementation
 | Loop guard | 3 identical failures → one `[memory-plugin:loop-guard]` redirect; never stops the turn (`maxNudges` 1/turn) | `src/plugin/hooks/loop-guard.ts` |
 | Refactor tool | `impact` read-only; `apply` dry-run default, backup + verify, all-or-nothing; `undo`/`backups` | `src/application/refactor/`, `src/tools/refactor.ts` |
 | Auto work capture | round-end successful edits → `work:` node (`autoCapture`, per-session cap) | `src/application/work-capture.ts` |
-| Intent usefulness-vector | 8-intent classifier + per-node `intentVector`; ranking weight gated at 0 (null A/B) | `src/application/ranking/intent-dist.ts`, `src/application/intent-observer.ts` |
+| Intent usefulness-vector | 8-intent classifier + per-node `intentVector`; capture records EVERY `intent:` line per turn (`extractIntentLines`, dedupe `(message_id, raw_text)`); ranking weight parked at 0 (2026-12-26 — the 0.05 activation regressed the SWE ce gate tie; capture stays intact) | `src/application/ranking/intent-dist.ts`, `src/application/intent-observer.ts` |
 | Compaction capture bounds | 12 KB total / 2 KB per entry caps; `embedding: null` in hook (no ONNX mid-turn) | `src/plugin/hooks/compaction.ts` |
-| Ranking module | feature-weighted linear: semantic .5 / bm25 .25 / quality .15 / confidence .05 / usefulness .05 (recency = tiebreak) | `src/application/ranking/` |
+| Ranking module | feature-weighted linear: semantic .45 / bm25 .22 / quality .13 / confidence .05 / usefulness .05 / cost .1 / intent 0 (intent gate parked 2026-12-26; recency = tiebreak) | `src/application/ranking/` |
 | Code graph | `graph` tool; tree-sitter WASM in fresh subprocesses; freshness gate on `shell` (`ensureGraphFresh`) | `src/application/graph/`, `src/tools/graph.ts` |
 | Brain mesh 3D | Desikan-Killiany GLB atlas + brain layout in the visualize tab | `scripts/build-brain-glb.ts` |
 | TUI sidebar | `src/tui.tsx` — discovery via `tui.json` (global/project, NEVER inside the package) | `src/tui.tsx` |
@@ -66,7 +67,7 @@ Tool text propagates through ONE path: `src/tools/tool-instructions.ts` (`TOOL_I
 | `project_hub` | navigating/writing the project hub tree (see below) |
 | `learn` | `verify`/`rate` a node after storing it, `reflect` to distill a lesson, `stats`/`injection_stats` for feedback |
 | `context` | **before 3+ step tasks**: `mode=check` pressure first; `compress` when >60% full; `inject`/`recall`/`middle_term` to load context |
-| `archivecontext` | prune the live conversation (ARCHIVE default — recoverable; `delete=true` is irreversible) |
+| `archivecontext` | prune the live conversation (ARCHIVE default — recoverable; `delete=true` is irreversible). **`allFlagged:true` ONLY when ALL context should be archived** — it sweeps the whole session incl. the current task, so established context/work would be gone from the live conversation; prefer targeted `messageIds`/`range` |
 | `expand` | retrieve a stashed tool output via its `[Original stashed — cat <path>]` ref |
 | `memory_session_messages` | find the biggest messages worth compressing / search past tool outputs by content |
 | `journal` | persistent dev journal (`write`/`read`/`search`) |
@@ -154,6 +155,7 @@ bun run test:coverage     # coverage run
 - `source` set on ALL node creation: `manual`, `tool_result`, `auto_extract`, `web_search`, `reflection`, `llm_compress`
 - Source-of-truth linking: encode verification pointers as tags (`file:`, `fn:`, `commit:`, `line:`, `test:`, `cmd:`) on every node — searchable via `tagsFilter`
 - Use the `memory` tool for ALL node CRUD — never bash+sqlite3 (triggers compression overhead)
+- `archivecontext(allFlagged:true)` is a WHOLE-SESSION archive, never a default — it includes the current task's messages, so established context/work for the running task would be gone from the live conversation (recoverable only via `memory fetch`); prefer targeted `messageIds`/`range`, and ignore digest nudges that suggest it mid-task
 - Management app config fields: `id` = kebab-case in HTML, load/save in app.js with same pattern
 - Strategy names in `strategy.ts` registry entries must be short strings (ls, test, grep, git-status, git-log, git-diff, git-quick, truncate, generic)
 - When graph build has silent failures (file nodes << expected), check the `@xberg-io/tree-sitter-language-pack-wasm` API first (2.2.0 — `getParser`/`availableLanguages` were **removed** in 2.0): `process()` requires a `WasmProcessConfig` instance (plain objects throw `expected instance of WasmProcessConfig`; string feature arrays fail silently), unknown languages throw `Language 'x' not found`, `manifestLanguages()` throws (download feature disabled). Working shape: `new WasmProcessConfig(lang, [WasmFeature.Structure, WasmFeature.Symbols, WasmFeature.Imports])` via `wrapWasmModule()` (`src/application/graph/extract.ts`); all 32 `WASM_LANGS` verified present in the bundle
@@ -175,6 +177,11 @@ bun run test:coverage     # coverage run
 | `rule:feature:confidence-diminishing-returns` | rule | verifyNode 0.2/(1+vc) formula |
 | `feat:injection-visibility-complete` | implementation | Markers + digest across 9 surfaces |
 | `feat:injection-visibility-dashboard-persist` | implementation | Silent injections → injection_metrics |
+| `feat:subagent-injection-gate` | implementation | Gate design: cached session/agent detection, fail-open, tool strip, `subagentExemptAgents` |
+| `feat:intent-capture-multi-line-2026-12-25` | implementation | Multi-line `intent:` capture: `extractIntentLines`, dedupe `(message_id, raw_text)`, seed rule one line per message |
+| `feat:auto-retrieve-phase4-2026-12-26` | implementation | Phase 4 ⑥⑧ wide-retrieve union + pre-gate skip rule + kRerank cap (default 20) + 500-char pre-truncation |
+| `decision:intent-weight-parked-2026-12-26` | decision | Intent rank feature weight parked at 0 (2026-12-26) — 0.05 activation regressed the SWE ce gate tie; capture stays intact |
+| `feat:ci-eval-workflow-2026-12-26` | implementation | CI eval workflow `.github/workflows/eval.yml` (SWE-ContextBench + LoCoMo via `bun run test:slow`; unblock the eval CI) |
 | `knowledge:management-app-architecture` | knowledge | Management app structure, API, tabs |
 | `implementation-plan` | howto | Graph tool implementation plan |
 

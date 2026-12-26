@@ -67,6 +67,7 @@ export interface MemConfig {
   autoRetrieve?: {
     enabled: boolean;
     candidateCount: number;
+    kRerank: number;
     maxInjectNodes: number;
     maxInjectPlaybooks: number;
     minQueryLength: number;
@@ -274,6 +275,7 @@ export interface MemConfig {
 const AutoRetrieveSchema = z.object({
   enabled: z.boolean().default(false),
   candidateCount: z.number().positive().int().default(30),
+  kRerank: z.number().positive().int().default(20),
   maxInjectNodes: z.number().positive().int().default(5),
   maxInjectPlaybooks: z.number().positive().int().default(3),
   minQueryLength: z.number().int().default(10),
@@ -471,6 +473,7 @@ const DEFAULT_CONFIG: MemConfig = {
   autoRetrieve: {
     enabled: false,
     candidateCount: 30,
+    kRerank: 20,
     maxInjectNodes: 5,
     maxInjectPlaybooks: 3,
     minQueryLength: 10,

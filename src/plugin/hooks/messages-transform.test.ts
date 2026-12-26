@@ -175,15 +175,16 @@ describe("createMessagesTransformHandler", () => {
     expect(injected!.parts[0]!.text).not.toContain("test:memory-2");
   });
 
-  test("Bug 4: usefulness floor excludes downvoted (usefulness <= 0) nodes", async () => {
-    // node-1: importance 0.95 (would pass every other gate) but downvoted to 0.
+  test("Bug 4: usefulness floor excludes downvoted / near-zero nodes (usefulness < 0.5)", async () => {
+    // node-hated: importance 0.95 (would pass every other gate) but downvoted
+    // to 0.03 — the 14,099-row audit's profile; the old >0 floor let it through.
     const store = {
       drilldownQuery: async () => [
         {
           node: {
             id: "node-hated", label: "coresuite-wartungsbericht-api-fields",
             content: "Repeatedly downvoted node that must never be injected again.",
-            type: "note", importance: 0.95, usefulnessScore: 0,
+            type: "note", importance: 0.95, usefulnessScore: 0.03,
           },
           score: 0.99,
         },
@@ -211,6 +212,33 @@ describe("createMessagesTransformHandler", () => {
     expect(injected).toBeDefined();
     expect(injected!.parts[0]!.text).toContain("test:memory-ok");
     expect(injected!.parts[0]!.text).not.toContain("coresuite-wartungsbericht-api-fields");
+  });
+
+  test("content-free user turn (padded ack) skips search + injection (injection-quality 2026-12-24)", async () => {
+    const store = makeMockStore();
+    const config = makeConfig();
+    const output = {
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        // ≥10 chars (past the length guard) but every word is an ack —
+        // must not trigger the drilldown search or any injection.
+        { role: "user", parts: [{ type: "text", text: "okay great thanks!" }] },
+      ],
+    };
+    let searched = false;
+    const spyStore = {
+      ...store,
+      drilldownQuery: async (...a: Parameters<typeof store.drilldownQuery>) => {
+        searched = true;
+        return store.drilldownQuery(...a);
+      },
+    } as unknown as MemoryStore;
+    const handler = createMessagesTransformHandler(spyStore, config, { value: "ses-content-free" });
+    await handler["messages"]!({ sessionID: "ses_content_free", messages: output.messages });
+    expect(searched).toBe(false);
+    const injected = output.messages.find(m => m.parts[0]?.text?.includes("<memory_context>"));
+    expect(injected).toBeUndefined();
   });
 
   test("Bug 5: rate-invite carries node IDs, not just labels", async () => {
@@ -522,6 +550,50 @@ describe("createMessagesTransformHandler", () => {
     expect(captured!.injectedTokens).toBeLessThan(200);
   });
 
+  test("records per-stage timings in stageTimings", async () => {
+    let captured: { stageTimings?: Record<string, number> } | null = null;
+    const store = {
+      drilldownQuery: async () => [
+        {
+          node: {
+            id: "node-timing",
+            label: "note:timing-node",
+            content: "Some memory content for timing.",
+            type: "note",
+            importance: 0.9,
+            usefulnessScore: 3,
+          },
+          score: 0.95,
+        },
+      ],
+      logInjectionMetrics: async (_sid: string, data: { stageTimings?: Record<string, number> }) => {
+        captured = data;
+      },
+    } as unknown as MemoryStore;
+    const config = makeConfig();
+    const handler = createMessagesTransformHandler(store, config, { value: "ses-timings" });
+
+    const output = {
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        { role: "user", parts: [{ type: "text", text: "tell me about timing node" }] },
+      ],
+    };
+
+    const transform = handler["messages"]!;
+    await transform({ sessionID: "ses_test", messages: output.messages });
+
+    expect(captured).not.toBeNull();
+    const t = captured!.stageTimings!;
+    expect(typeof t.search).toBe("number");
+    expect(typeof t.judge).toBe("number");
+    expect(typeof t.total).toBe("number");
+    expect(t.total).toBeGreaterThanOrEqual(0);
+    // hydrate only present when the dedup ledger was hydrated (first touch)
+    expect(t.hydrate === undefined || typeof t.hydrate === "number").toBe(true);
+  });
+
   test("records postRerankIds so Dream-RSI replay can score overlap", async () => {
     let captured: { postRerankIds?: string[] } | null = null;
     const store = {
@@ -816,5 +888,62 @@ describe("createMessagesTransformHandler", () => {
     expect(updates[0]!.u.usefulnessScore).toBeCloseTo(0.55);
     expect(updates[0]!.u.timesHelpful).toBeUndefined();
     expect(verdicts).toEqual([{ sid: "ses-judge-ignore", id: "node-9", used: false }]);
+  });
+
+  test("efficiency #6: drilldown cache key normalizes case/whitespace (near-identical re-fires hit)", async () => {
+    let searches = 0;
+    const store = {
+      drilldownQuery: async () => {
+        searches += 1;
+        return [];
+      },
+    } as unknown as MemoryStore;
+    const handler = createMessagesTransformHandler(store, makeConfig(), { value: "ses-cache-norm" });
+    const transform = handler["messages"]!;
+    const makeOutput = (text: string) => ({
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        { role: "user", parts: [{ type: "text", text }] },
+      ],
+    });
+
+    await transform({ sessionID: "ses_cache", messages: makeOutput("Tell me about the deployment pipeline").messages });
+    // The hook re-fired with case/whitespace drift → normalized key hits the cache.
+    await transform({ sessionID: "ses_cache", messages: makeOutput("  tell me about the   deployment pipeline  ").messages });
+    expect(searches).toBe(1);
+
+    // A genuinely different query still misses the cache.
+    await transform({ sessionID: "ses_cache", messages: makeOutput("explain the release rollback procedure").messages });
+    expect(searches).toBe(2);
+  });
+
+  test("efficiency #5: dedup hydration overlaps the drilldown search instead of running after it", async () => {
+    const events: string[] = [];
+    const store = {
+      drilldownQuery: async () => {
+        events.push("search-start");
+        await new Promise(resolve => setTimeout(resolve, 30));
+        events.push("search-end");
+        return [];
+      },
+      getInjectionNodeIds: async () => {
+        events.push("hydrate");
+        return [];
+      },
+    } as unknown as MemoryStore;
+    const handler = createMessagesTransformHandler(store, makeConfig(), { value: "ses-overlap" });
+    const output = {
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "first message" }] },
+        { role: "assistant", parts: [{ type: "text", text: "response" }] },
+        { role: "user", parts: [{ type: "text", text: "please retrieve memory context now" }] },
+      ],
+    };
+    await handler["messages"]!({ sessionID: "ses_overlap", messages: output.messages });
+
+    // Serial (old) order = search-end before hydrate; overlapped = hydrate first.
+    expect(events.indexOf("hydrate")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("hydrate")).toBeLessThan(events.indexOf("search-end"));
   });
 });

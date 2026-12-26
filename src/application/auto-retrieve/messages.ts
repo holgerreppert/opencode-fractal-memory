@@ -17,6 +17,32 @@ export interface MemorySearchResult {
   partIdx: number;
 }
 
+/** Content-free user turns (injection-quality decision 2026-12-24): acks,
+ * thanks, emoji-only and meta-continue phrases carry no retrieval signal —
+ * searching/injecting on them only produces off-topic picks. Normalizes
+ * case/punctuation/emoji/whitespace, then matches a whole phrase or an
+ * all-words ack ("okay great thanks"). Fails open: anything unrecognized
+ * is treated as substantive. */
+const CONTENT_FREE_PHRASES = new Set([
+  "ok", "okay", "k", "kk", "y", "n", "yes", "no", "yep", "nope", "sure",
+  "thanks", "thank you", "thank", "you", "so", "a", "lot", "much",
+  "appreciated", "appreciate", "very", "thx", "ty", "cheers", "nice",
+  "cool", "great", "good", "fine", "done", "understood", "got it",
+  "makes sense", "i see", "lgtm", "go on", "continue", "keep going",
+  "proceed", "go ahead", "carry on", "please continue", "please proceed",
+  "please go on", "next", "hmm", "mm", "lol", "idk", "please", "welcome",
+  "np", "anytime", "always", "well", "job",
+]);
+
+export function isSubstantiveQuery(text: string): boolean {
+  const normalized = text.toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, " ").trim();
+  if (!normalized) return false;
+  if (CONTENT_FREE_PHRASES.has(normalized)) return false;
+  const words = normalized.split(" ");
+  if (words.length <= 4 && words.every(w => CONTENT_FREE_PHRASES.has(w))) return false;
+  return true;
+}
+
 export function findMemorySearchResult(messages: Message[]): MemorySearchResult | null {
   for (let mi = 0; mi < messages.length; mi++) {
     const msg = messages[mi];

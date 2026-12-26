@@ -8,11 +8,12 @@ import type { RankFeatures } from "./features";
  * Defaults live here (single source of truth). All weights must be
  * non-negative; the pipeline normalizes the fused score to [0,1] afterwards.
  *
- * The `intent` weight is the P4 gate of the intent usefulness-vector plan:
- * 0 (default) keeps ranking behavior byte-identical to pre-vector; set
- * `ranking.featureWeights.intent` > 0 in config to activate the affinity
- * feature. Default weights sum to exactly 1.0 — raising `intent` above 0
- * raises the normalization max, re-balance the other weights accordingly.
+ * The `intent` weight (P4 gate of the intent usefulness-vector plan) is
+ * parked at 0 (2026-12-26): the 0.05 activation regressed the SWE-ContextBench
+ * cross-encoder HitRate@10 gate (clean main ce 86.9% > kw 85.9%; with the
+ * weight the numbers tied 85.9% = 85.9%). Capture (intent lines, per-node
+ * intentVector) stays intact; override via `ranking.featureWeights.intent`
+ * (0 = gate closed, back to pre-vector behavior).
  */
 export type RankWeights = RankFeatures;
 

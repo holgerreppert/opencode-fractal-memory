@@ -38,8 +38,10 @@ export const TOOL_INSTRUCTIONS = {
   // =========================================================================
   // archivecontext — prune/compact the live conversation.
   // The #1 misuse historically: topic-only calls that select nothing. The
-  // description MUST keep saying that topic alone is not a selector, and that
-  // delete=true is irreversible.
+  // description MUST keep saying that topic alone is not a selector, that
+  // delete=true is irreversible, and that allFlagged:true is WHOLE-SESSION
+  // only — it sweeps the current task's messages too, so it is never a
+  // default (user policy 2026-12-25: targeted messageIds/range mid-task).
   // =========================================================================
   archivecontext: {
     description: `Compress (prune) conversation messages to free context. Two modes — choose carefully:
@@ -62,9 +64,12 @@ Rule of thumb: "Is this pure noise?" → delete. When in doubt, ARCHIVE.
 
 DO NOT use delete for: analyses, decisions, code context, file contents, conversation turns, or anything with potential future value.
 
+## allFlagged:true — WHOLE-SESSION only, never a default
+allFlagged sweeps EVERY digest-flagged message in the whole session (max 10, >=500 tokens) — including messages from the CURRENT task. Use it ONLY when you intend to archive ALL context of this conversation; established context and work for the running task would be gone from the live conversation (recoverable later via memory(mode="fetch"), but the task itself loses its footing). For task-scoped pruning always prefer targeted messageId/messageIds or range. When unsure, do NOT reach for allFlagged.
+
 Args:
   topic: short label for this compression batch, e.g. debugging-graph-hook (optional — derived if omitted)
-  IMPORTANT: topic alone selects nothing — you must ALSO pass one of: messageId/messageIds, content, range, fromTime/toTime/pattern, or allFlagged:true. If unsure which messages to pick, just call with allFlagged:true (archives the largest flagged messages; falls back to an explanatory no-op if none cross the floor).
+  IMPORTANT: topic alone selects nothing — you must ALSO pass one of: messageId/messageIds, content, range, fromTime/toTime/pattern, or allFlagged:true. If unsure which messages to pick, pick targeted ids or a range instead — allFlagged is NOT a default (it archives the largest flagged messages whole-session; see the allFlagged warning below).
   messageId/messageIds: archive specific messages by their raw ids (the ids shown in the nudge/markers). Already-archived ids are skipped, not an error.
   content: JSON-encoded array of messages to compress, each with these fields:
     messageId: the raw message id (the marker shown on the message)
@@ -76,7 +81,7 @@ Args:
   delete: boolean — when true, messages are PERMANENTLY DELETED (no backup, no node created). When false (default), messages are ARCHIVED (saved to a memory node, recoverable later).
   pause/resume: boolean — pause silences the digest's HIGH/MEDIUM archive flag lines for this session (the context-pressure dashboard stays); resume re-enables them and resets the nudge budget. Pass one, not both.
 
-Note on message ids: ids from compacted/older messages may no longer exist ("unknown") — the digest stops flagging such ids automatically; prefer allFlagged or range over hand-picked ids from old nudge markers.
+Note on message ids: ids from compacted/older messages may no longer exist ("unknown") — the digest stops flagging such ids automatically; prefer range or hand-picked ids from RECENT markers over ids from old nudge markers, and avoid allFlagged for task-scoped pruning (it sweeps the current task too).
 
 The plugin either replaces archived messages with a compact placeholder linking to the saved node, or permanently removes deleted messages.`,
     args: {
@@ -87,7 +92,7 @@ The plugin either replaces archived messages with a compact placeholder linking 
         'Archive a single message by id (shorthand — same ids the nudge/markers show, e.g. "msg_abc123"). Already-archived ids are skipped, not an error.',
       messageIds: "Archive several messages by id in one call. Already-archived ids are skipped, not an error.",
       allFlagged:
-        "Archive every digest-flagged message (>= 500 tokens — the SAME threshold the digest flags at, max 10) in one call. Auto-generates topic/description from content. Overrides content. NOTE: allFlagged always ARCHIVES (never deletes) — bulk safety.",
+        "Archive every digest-flagged message (>= 500 tokens — the SAME threshold the digest flags at, max 10) in one call. Auto-generates topic/description from content. Overrides content. WHOLE-SESSION ONLY: spans every flagged message including the CURRENT task's — use ONLY when you intend to archive all context (established task context/work would be gone from the live conversation); otherwise prefer targeted messageIds/range. NOTE: allFlagged always ARCHIVES (never deletes) — bulk safety.",
       pause:
         "Pause the digest's HIGH/MEDIUM archive flag lines for this session (the context-pressure dashboard line stays). Use when the user says stop archiving. One-shot toggle — pass only pause.",
       resume:
@@ -197,7 +202,7 @@ TIPS:
       expand_temporal: "Expand results with temporally adjacent nodes (conversation flow)",
       category_filter: "Filter to specific memory category (episodic=fast decay, semantic=long-term)",
       type_filter: "Filter by node type in search/list (e.g. storedcontext, workflow, lesson, fact)",
-      project_name: "Filter to a specific project (if omitted, searches both global and project scopes)",
+      project_name: "Filter to a specific project (default: the current project)",
       max_depth: "Maximum drilldown depth (default 10)",
       max_results: "Maximum results to return (default 20)",
       oldText: "EXACT current text to replace — copy verbatim from a fresh memory(mode=get), do not reconstruct from memory",
@@ -211,7 +216,7 @@ TIPS:
   // =========================================================================
   memory_search: {
     description:
-      'memory_search — alias for memory(mode="search"). USE WHEN you need prior context BEFORE reading/editing. ALWAYS FIRST — 100× cheaper than read. Use concise keywords (not raw user message). Workflow: search → if >50% match drilldown/get → set. Params: query (required), limit, tagsFilter intersection, rerank, rerank_mode. Ex: memory_search(query="auth JWT verification", limit=5)',
+      'memory_search — alias for memory(mode="search"). USE WHEN you need prior context BEFORE reading/editing. ALWAYS FIRST — 100× cheaper than read. Use concise keywords (not raw user message). Workflow: search → if >50% match drilldown/get → set. Params: query (required), limit, tagsFilter intersection, rerank, rerank_mode, scope, task_intent, min_usefulness. Ex: memory_search(query="auth JWT verification", limit=5)',
     args: {
       query: "Concise keywords (NOT raw user message) — e.g. 'auth JWT verification'",
       limit: "Max results (default 5)",
@@ -222,6 +227,16 @@ TIPS:
       category_filter: "Filter to specific memory category (episodic/semantic)",
       min_level: "Minimum compression level filter (0=raw)",
       max_level: "Maximum compression level filter",
+      min_usefulness: "Minimum usefulness score filter (0-5)",
+      project_name: "Filter to a specific project (default: current project)",
+      subtask: "Coding phase of this query: analysis/localization/editing/validation",
+      task_intent: "8-way task intent (debug/implement/understand/plan/verify/research/decide/reflect) — boosts matching nodes",
+      domain_filter: "Filter to memory domain (architecture/operations/knowledge/rules/history/patterns/preferences)",
+      type: "Filter by node type (storedcontext/workflow)",
+      type_filter: "Filter by node type — any type string (takes precedence over type)",
+      temporal_hops: "Multi-hop temporal expansion depth (0=off, 1-5 for depth)",
+      expand_links: "Expand results with wiki-linked nodes (default true)",
+      expand_temporal: "Expand results with temporally adjacent nodes (conversation flow)",
     },
   },
 
@@ -258,15 +273,22 @@ TIPS:
   // =========================================================================
   memory_set: {
     description:
-      'memory_set — alias for memory(mode="set"). USE WHEN you want to STORE new knowledge AFTER a significant tool result. Required: label, content, type. Choose type: semantic (fact/lesson/concept/decision/knowledge/architecture/how_to/preference/rule) 365d vs episodic (event/note/session/task/plan) 7d. Ex: memory_set(label="fact:auth-decision", content="We chose JWT via ...", type="fact"). Verify after with learn(mode=verify).',
+      'memory_set — alias for memory(mode="set"). USE WHEN you want to STORE new knowledge AFTER a significant tool result. Required: label, content, type. Choose type: semantic (fact/lesson/concept/decision/knowledge/architecture/how_to/preference/rule) 365d vs episodic (event/note/session/task/plan) 7d. Strongly preferred: summary + keywords (BM25 ×2). Position in the hub via parent_ids. Ex: memory_set(label="fact:auth-decision", content="We chose JWT via ...", type="fact"). Verify after with learn(mode=verify).',
     args: {
+      scope: "global = cross-project rules, project = current repo (default), all = both",
       label: "Unique label — e.g. 'fact:my-decision', 'lesson:bug-2026-09-05'",
       content: "Full node content (markdown) — what + why it helps future-you",
       type: "Node type — semantic: fact/lesson/concept/decision/knowledge/architecture/how_to, episodic: event/note/session/task/plan",
       summary: "Short 1-2 line summary (150-220 chars) — BM25-indexed; auto-generated if omitted",
-      importance: "Importance on a 0-2 scale (default 0.5) — NOT 0-100; out-of-range values are clamped",
+      keywords: "Comma-separated keywords 5-10 tokens — BM25 ×2 weight for hub network lexical search; auto-generated if omitted",
       level: "Compression level 0 (raw) … 5 (most compressed)",
+      parent_ids: "Comma-separated parent labels/ids for positioning in the hub network",
+      importance: "Importance on a 0-2 scale (default 0.5) — NOT 0-100; out-of-range values are clamped",
+      ttl_days: "Days until auto-expiry (0 = never)",
+      no_embedding: "true → skip embedding generation (keyword/BM25 search only)",
       sticky: "true → survives compression (use for dot:/rule:)",
+      usefulness_score: "Usefulness score 0-5 (learn(mode=rate) adjusts it)",
+      metadata: "JSON string of metadata (e.g. tags) for filtered search",
     },
   },
 

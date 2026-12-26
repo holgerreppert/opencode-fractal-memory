@@ -8,10 +8,10 @@ import { classifyIntent } from "./ranking/intent-dist";
  * Per-round intent capture, feeding the intent usefulness-vector plan
  * (P1 classifier: `ranking/intent-dist.ts`). Two sources:
  *
- * 1. `source: "agent"` — the agent-declared `intent:` line (own words,
- *    ≤30 words), taught by the hook-observe-intent seed rule. High precision
- *    when present, but agent compliance is best-effort: agents (including
- *    well-behaved ones) skip the line in some rounds.
+ * 1. `source: "agent"` — the agent-declared `intent:` lines (own words,
+ *    ≤30 words each), taught by the hook-observe-intent seed rule. High
+ *    precision when present, but agent compliance is best-effort: agents
+ *    (including well-behaved ones) skip the lines in some rounds.
  * 2. `source: "inferred"` — fallback when a round has no agent line: the
  *    last user message classified by the P1 heuristic classifier. The user
  *    prompt is ground truth for what the round was about, so corpus coverage
@@ -33,19 +33,29 @@ const SCAN_LAST_ASSISTANT = 5;
 
 /** Extract the agent-declared intent line, capped at 30 words. */
 export function extractIntentLine(text: string): string | null {
-  if (!text) return null;
+  return extractIntentLines(text)[0] ?? null;
+}
+
+/** Extract every agent-declared intent line, each capped at 30 words. */
+export function extractIntentLines(text: string): string[] {
+  if (!text) return [];
+  const out: string[] = [];
   INTENT_LINE_RE.lastIndex = 0;
-  const m = INTENT_LINE_RE.exec(text);
-  if (!m || !m[1] || m[1].trim().length === 0) return null;
-  const words = m[1].trim().split(/\s+/);
-  return words.slice(0, INTENT_MAX_WORDS).join(" ");
+  let m: RegExpExecArray | null;
+  while ((m = INTENT_LINE_RE.exec(text)) !== null) {
+    if (!m[1] || m[1].trim().length === 0) continue;
+    const words = m[1].trim().split(/\s+/);
+    out.push(words.slice(0, INTENT_MAX_WORDS).join(" "));
+  }
+  return out;
 }
 
 /**
- * Capture the round's intent into `intent_lines` (deduped by message id so
- * repeated round-end events are idempotent). Prefers the agent-declared
- * `intent:` line; falls back to inferring from the last user message.
- * Returns a short status string for the session log.
+ * Capture the round's intent lines into `intent_lines` (deduped by
+ * message id + raw text so repeated round-end events are idempotent;
+ * one message may carry several intent lines). Prefers the
+ * agent-declared `intent:` lines; falls back to inferring from the
+ * last user message. Returns a short status string for the session log.
  */
 export async function captureRoundIntent(
   store: MemoryStore,
@@ -54,39 +64,52 @@ export async function captureRoundIntent(
 ): Promise<string> {
   const assistants = messages.filter(m => m.role === "assistant");
   const scanned = assistants.slice(-SCAN_LAST_ASSISTANT).reverse();
+  const lastUser = [...messages].reverse().find(m => m.role === "user");
+  const userMsgHash = lastUser?.text
+    ? createHash("sha256").update(lastUser.text).digest("hex").slice(0, 16)
+    : null;
+  const entries: Array<{ turn: number; rawText: string; suffix: string }> = [];
+  let sawAgentLine = false;
   for (const msg of scanned) {
-    const intent = extractIntentLine(msg.text ?? "");
-    if (intent === null) continue;
-    if (msg.id && (await store.hasIntentForMessage(msg.id))) {
-      return "duplicate (message already recorded)";
+    const intents = extractIntentLines(msg.text ?? "");
+    if (intents.length === 0) continue;
+    sawAgentLine = true;
+    for (const intent of intents) {
+      if (msg.id && (await store.hasIntentForMessage(msg.id, intent))) {
+        continue;
+      }
+      // Persisted count (not in-memory map) keeps turn numbers stable
+      // across restarts — the V1 observer's counter reset with the process.
+      const turn = (await store.countIntentLines(sessionId)) + 1;
+      await store.logIntentLine(sessionId, {
+        turn,
+        userMsgHash,
+        rawText: intent,
+        source: "agent",
+        messageId: msg.id ? msg.id : null,
+      });
+      // P2 attribution: credit the nodes injected this round with the
+      // classified intent (best-effort — vector writes never fail the capture).
+      let suffix = "";
+      try {
+        const cls = classifyIntent(intent);
+        const credited = await attributeInjectedNodes(store, sessionId, cls.intent);
+        if (credited > 0) {
+          suffix = ` (+${credited} nodes → ${cls.intent})`;
+        }
+      } catch {
+        // attribution is best-effort
+      }
+      entries.push({ turn, rawText: intent, suffix });
     }
-    const lastUser = [...messages].reverse().find(m => m.role === "user");
-    const userMsgHash = lastUser?.text
-      ? createHash("sha256").update(lastUser.text).digest("hex").slice(0, 16)
-      : null;
-    // Persisted count (not an in-memory map) keeps turn numbers stable
-    // across restarts — the V1 observer's counter reset with the process.
-    const turn = (await store.countIntentLines(sessionId)) + 1;
-    await store.logIntentLine(sessionId, {
-      turn,
-      userMsgHash,
-      rawText: intent,
-      source: "agent",
-      messageId: msg.id ? msg.id : null,
-    });
-    // P2 attribution: credit the nodes injected this round with the
-    // classified intent (best-effort — vector writes never fail the capture).
-    let credited = 0;
-    let classified = "";
-    try {
-      const cls = classifyIntent(intent);
-      classified = cls.intent;
-      credited = await attributeInjectedNodes(store, sessionId, cls.intent);
-    } catch {
-      // attribution is best-effort
-    }
-    const suffix = classified !== "" && credited > 0 ? ` (+${credited} nodes → ${classified})` : "";
-    return `intent round ${turn} q="${intent}"${suffix}`;
+  }
+  if (entries.length > 0) {
+    const q = entries.map(e => `q="${e.rawText}"`).join(" ");
+    const last = entries[entries.length - 1]!;
+    return `intent round ${last.turn} ${q}${last.suffix}`;
+  }
+  if (sawAgentLine) {
+    return "duplicate (message already recorded)";
   }
   // No agent line — infer the round's intent from the user prompt instead.
   return inferRoundIntent(store, sessionId, messages);

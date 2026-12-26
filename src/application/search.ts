@@ -106,6 +106,10 @@ export async function searchNodes(
   if (opts.rerankMode !== undefined) options!.rerankMode = opts.rerankMode;
   if (opts.source !== undefined) options!.source = opts.source;
   if (opts.featureWeights !== undefined) options!.featureWeights = opts.featureWeights;
+  // Only forward when the caller EXPLICITLY asked for a scope — searchNodes
+  // defaults opts.scope to "all" for bm25/text, and forwarding that default
+  // would widen the legacy hybrid scopes (projectName-derived) to both DBs.
+  if (opts.scope !== undefined) options!.scope = opts.scope;
 
   return store.searchByEmbedding(embedding, limit, options);
 }

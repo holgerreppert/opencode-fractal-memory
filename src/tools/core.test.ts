@@ -1,4 +1,4 @@
-import { MemoryRate, MemoryGet, MemoryFetch } from "./core";
+import { MemoryRate, MemoryGet, MemoryFetch, MemorySet } from "./core";
 import type { MemoryStore } from "../storage/sqlite";
 import { describe, it, expect } from "@jest/globals";
 
@@ -295,5 +295,74 @@ describe("MemoryFetch slice extraction (Bug 9, 2026-12-17)", () => {
     expect(parsed.success).toBe(true);
     expect(parsed.node.content).toContain("original one");
     expect(parsed.node.content).toContain("original three");
+  });
+});
+
+describe("MemorySet parent_ids on update (hub relink bug, 2026-12-23)", () => {
+  // Regression: the UPDATE path of MemorySet built its `updates` map without
+  // ever reading args.parent_ids — so project_hub's documented "relink via
+  // parent_ids" silently no-opped on every existing node (type WAS in the
+  // map, which is also how a hub set without type coerced task → fact).
+  // parentIds must be applied on update AND left absent when not passed so
+  // plain content updates never wipe existing positioning.
+
+  function makeSetStore(captured: Array<{ id: string; u: Record<string, unknown> }>) {
+    return {
+      async getNodeByLabel() { return makeNode(); },
+      async updateNode(id: string, u: Record<string, unknown>) { captured.push({ id, u }); },
+      async logToolCall() { /* empty */ },
+    } as unknown as MemoryStore;
+  }
+
+  it("applies parent_ids to an existing node (update path)", async () => {
+    const captured: Array<{ id: string; u: Record<string, unknown> }> = [];
+    const tool = MemorySet(makeSetStore(captured));
+    const result = await tool.execute({
+      label: "test:node-1",
+      content: "Updated content.",
+      parent_ids: "arch:storage-and-query-layers,fact:opencode-fractal-memory-hub",
+      no_embedding: true,
+    });
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.u.parentIds).toEqual([
+      "arch:storage-and-query-layers",
+      "fact:opencode-fractal-memory-hub",
+    ]);
+    expect(String(result)).toContain("Updated memory node");
+  });
+
+  it("omitting parent_ids leaves existing positioning untouched", async () => {
+    const captured: Array<{ id: string; u: Record<string, unknown> }> = [];
+    const tool = MemorySet(makeSetStore(captured));
+    await tool.execute({ label: "test:node-1", content: "Updated content.", no_embedding: true });
+    expect(captured).toHaveLength(1);
+    expect("parentIds" in captured[0]!.u).toBe(false);
+  });
+
+  it("create path still passes parentIds through (regression guard)", async () => {
+    const created: Array<Record<string, unknown>> = [];
+    const store = {
+      async getNodeByLabel() { throw new Error("Memory node not found: fact:new-node"); },
+      async createNode(input: Record<string, unknown>) {
+        created.push(input);
+        return makeNode({ id: "new-1", ...input });
+      },
+      async logToolCall() { /* empty */ },
+    } as unknown as MemoryStore;
+    const { setSessionId } = await import("../logging");
+    setSessionId(null);
+    const tool = MemorySet(store);
+    const result = await tool.execute({
+      label: "fact:new-node",
+      content: "New content.",
+      parent_ids: "arch:auto-retrieve-pipeline,fact:opencode-fractal-memory-hub",
+      no_embedding: true,
+    });
+    expect(created).toHaveLength(1);
+    expect(created[0]!.parentIds).toEqual([
+      "arch:auto-retrieve-pipeline",
+      "fact:opencode-fractal-memory-hub",
+    ]);
+    expect(String(result)).toContain("Created memory node");
   });
 });

@@ -102,6 +102,11 @@ export function MemorySet(store: MemoryStore) {
         }
       }
       
+      // Parsed once — used by BOTH the update and create paths. The update
+      // path previously ignored parent_ids entirely (hub "relink via
+      // parent_ids" silently no-opped on existing nodes).
+      const parentIds = args.parent_ids ? args.parent_ids.split(",").map(s => s.trim()).filter(Boolean) : null;
+
       if (args.label) {
         // Forgiving: accept "project:x"/"global:x" written as one string.
         const label = stripScopePrefix(args.label);
@@ -115,6 +120,7 @@ export function MemorySet(store: MemoryStore) {
             ...(args.level !== undefined ? { level: args.level as 0 | 1 | 2 | 3 | 4 | 5 } : {}),
             ...(args.type !== undefined ? { type: args.type } : {}),
             ...(args.domain !== undefined ? { domain: args.domain } : {}),
+            ...(parentIds !== null ? { parentIds } : {}),
             sticky,
             ...(embedding !== null ? { embedding } : {}),
             ...(metadata !== null ? { metadata } : {}),
@@ -134,7 +140,6 @@ export function MemorySet(store: MemoryStore) {
         }
       }
       
-      const parentIds = args.parent_ids ? args.parent_ids.split(",").map(s => s.trim()).filter(Boolean) : null;
       const embedding = noEmbedding ? null : await tryGenerateEmbedding(args.content, "Failed to generate embedding");
       // Forgiving: agents pass 0-100 or 0-1 scales; schema max is 2. Clamp
       // instead of failing the whole set with "importance too_big".

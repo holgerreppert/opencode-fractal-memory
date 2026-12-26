@@ -30,6 +30,7 @@ export class SqliteInjectionStore implements InjectionStore {
       rerankScores?: number[];
       rerankStrategy?: string;
       rerankDurationMs?: number;
+      stageTimings?: Record<string, number>;
       injectedNodeTypes?: Record<string, number>;
       activeTypeBoosts?: Record<string, number>;
       injectedContent?: Array<{ label: string; type: string; snippet: string }>;
@@ -81,6 +82,7 @@ export class SqliteInjectionStore implements InjectionStore {
     preRerankIds: string[] | null; postRerankIds: string[] | null;
     rerankScores: number[] | null; rerankStrategy: string | null;
     rerankDurationMs: number | null;
+    stageTimings: Record<string, number> | null;
     injectedNodeTypes: Record<string, number> | null;
     activeTypeBoosts: Record<string, number> | null;
     injectedContent: Array<{ label: string; type: string; snippet: string }> | null;
@@ -138,9 +140,9 @@ export class SqliteInjectionStore implements InjectionStore {
     return countIntentLineRows(db, sessionId);
   }
 
-  async hasIntentForMessage(messageId: string): Promise<boolean> {
+  async hasIntentForMessage(messageId: string, rawText?: string | undefined): Promise<boolean> {
     const db = await this.provider.getDb();
-    return hasIntentMessageRow(db, messageId);
+    return hasIntentMessageRow(db, messageId, rawText);
   }
 
   async getInjectionNodeIds(sessionId: string, limit = 20): Promise<string[]> {
