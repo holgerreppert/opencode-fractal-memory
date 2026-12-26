@@ -85,7 +85,7 @@ export function createAutoRetrieveHook(deps: AutoRetrieveDeps): Record<string, M
         // Phase 4 ⑥⑦ wide-retrieve: supplementary hybrid search unioned
         // with the parsed candidates (dedupe by id).
         const wideQuery = extractLastAgentQuery(messages) ?? agentReasoning.slice(0, 200);
-        const extra = await wideRetrieve(store, wideQuery, config.autoRetrieve?.candidateCount ?? 30, config.ranking?.featureWeights);
+        const extra = await wideRetrieve(store, wideQuery, config.autoRetrieve?.candidateCount ?? 30, config.ranking?.featureWeights, config.ranking?.rrfK);
         const candidates = unionCandidates(parsed, extra);
         if (candidates.length < 2) {
           log("debug", "memory-rerank: Not enough candidates to rerank", { count: candidates.length });

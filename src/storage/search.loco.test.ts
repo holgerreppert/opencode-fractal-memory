@@ -6,6 +6,7 @@ import { createSqliteMemoryStore } from "../storage/sqlite";
 import type { MemoryStore, MemoryNode } from "../storage/types";
 import { CATEGORY_LABELS } from "../../scripts/benchmark/datasets/locomo";
 import { seedLocomoDatabase, LOCOMO_PROJECT_NAME } from "../../scripts/benchmark/seed-locomo";
+import { DEFAULT_RRF_K } from "../application/ranking/pipeline";
 
 const KS = [3, 5, 10];
 
@@ -84,6 +85,10 @@ describe("LoCoMo retrieval quality", () => {
   });
 
   test("run retrieval and compute metrics", async () => {
+    // RRF-vs-weighted A/B: the shipped default is RRF (DEFAULT_RRF_K=60,
+    // won the 2026-12-26 A/B). RANK_RRF_K overrides it; RANK_RRF_K=0 runs
+    // the linear-model arm for comparison.
+    const rrfK = process.env.RANK_RRF_K !== undefined ? Number(process.env.RANK_RRF_K) : DEFAULT_RRF_K;
     const results = new Map<number, Map<number, CategoryMetrics>>();
 
     for (const [cat, info] of byCategory) {
@@ -102,6 +107,7 @@ describe("LoCoMo retrieval quality", () => {
           rerank: true,
           temporalHops: 2,
           projectName: LOCOMO_PROJECT_NAME,
+          ...(rrfK > 0 ? { rrfK } : {}),
         });
 
         for (const k of KS) {

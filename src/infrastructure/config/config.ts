@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { z } from "zod";
 import { memLog } from "../../logging";
+import { DEFAULT_RRF_K } from "../../application/ranking/pipeline";
 
 export interface MemConfig {
   maxInjectionTokens: number;
@@ -240,6 +241,10 @@ export interface MemConfig {
       role: "tiebreak" | "off";
       halfLifeHours: number;
     };
+    /** RRF fusion k (>0 = reciprocal-rank fusion; 0 = linear opt-out).
+     * Default 60 (RRF won the 2026-12-26 A/B) — see DEFAULT_RRF_K.
+     * Required in the ranking block: the schema defaults it. */
+    rrfK: number;
   } | undefined;
   contextCompression?: {
     enabled: boolean;
@@ -674,6 +679,7 @@ const DEFAULT_CONFIG: MemConfig = {
       role: "tiebreak",
       halfLifeHours: 24,
     },
+    rrfK: DEFAULT_RRF_K,
   },
   contextCompression: {
     enabled: true,
@@ -756,6 +762,11 @@ const RankingSchema = z.object({
     role: z.enum(["tiebreak", "off"]).default("tiebreak"),
     halfLifeHours: z.number().positive().default(24),
   }).default({ role: "tiebreak", halfLifeHours: 24 }),
+  /** RRF fusion k (RRF-vs-weighted A/B): when > 0, candidates are fused by
+   * reciprocal rank of semantic + BM25 (rankByRRF) instead of the
+   * feature-weighted linear model. Default 60 — RRF won the 2026-12-26 A/B
+   * (every metric, both benchmark suites); 0 = explicit linear opt-out. */
+  rrfK: z.number().int().min(0).max(1000).default(DEFAULT_RRF_K),
 });
 
 const SmallModelSchema = z.record(z.string(), z.string()).default({});
@@ -799,7 +810,7 @@ export const DreamRsiSchema = z.object({
   holdoutSplit: z.boolean().default(true),
 });
 
-const MemConfigSchema = z.object({
+export const MemConfigSchema = z.object({
   maxInjectionTokens: z.number().positive().int().default(8000),
   coreInjectionTokens: z.number().positive().int().default(2000),
   cacheSize: z.number().positive().int().default(8),

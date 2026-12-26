@@ -59,6 +59,7 @@ export function MemorySearch(
   store: MemoryStore,
   defaultRerankMode?: "keyword" | "cross-encoder",
   featureWeights?: Partial<RankWeights> | undefined,
+  rrfK?: number | undefined,
 ) {
   const t = tool({
     description: "Search memory for relevant context. Results may be re-ordered by relevance to your current reasoning via auto-retrieve reranking.",
@@ -100,6 +101,7 @@ export function MemorySearch(
         temporalHops?: number;
         tagsFilter?: string[];
         featureWeights?: Partial<RankWeights> | undefined;
+        rrfK?: number | undefined;
         scope?: "global" | "project" | "all" | undefined;
       } = {
         rerank: args.rerank ?? true,
@@ -118,6 +120,7 @@ export function MemorySearch(
       if (args.subtask !== undefined) options.subtask = args.subtask as MemorySubtask;
       if (args.task_intent !== undefined) options.taskIntent = args.task_intent;
       if (featureWeights !== undefined) options.featureWeights = featureWeights;
+      if (rrfK !== undefined) options.rrfK = rrfK;
       if (args.min_level !== undefined) options.minLevel = args.min_level as MemoryNodeLevel;
       if (args.max_level !== undefined) options.maxLevel = args.max_level as MemoryNodeLevel;
       if (args.min_usefulness !== undefined) options.minUsefulness = args.min_usefulness;

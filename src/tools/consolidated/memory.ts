@@ -22,9 +22,10 @@ export function createMemoryTool(
   store: MemoryStore,
   defaultRerankMode?: "keyword" | "cross-encoder",
   featureWeights?: Partial<RankWeights> | undefined,
+  rrfK?: number | undefined,
 ) {
   const handlers: Record<string, ToolDefinition> = {
-    search: MemorySearch(store, defaultRerankMode, featureWeights),
+    search: MemorySearch(store, defaultRerankMode, featureWeights, rrfK),
     get: MemoryGet(store),
     set: MemorySet(store),
     delete: MemoryDelete(store),

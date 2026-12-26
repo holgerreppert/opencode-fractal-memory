@@ -37,7 +37,7 @@ export function createToolMap(
     argKeys: Object.keys(((compressTool as { args?: object }).args ?? {})),
     description: ((compressTool as { description?: string }).description ?? "").slice(0, 80),
   });
-  const memoryTool = createMemoryTool(store, rerankMode, memConfig.ranking?.featureWeights) as unknown as ToolDefinition & { execute: (args: Record<string, unknown>, ctx: unknown) => Promise<string> };
+  const memoryTool = createMemoryTool(store, rerankMode, memConfig.ranking?.featureWeights, memConfig.ranking?.rrfK) as unknown as ToolDefinition & { execute: (args: Record<string, unknown>, ctx: unknown) => Promise<string> };
   // Verb-named aliases for discoverability (same handlers, clearer intent — Anthropic namespacing)
   const memorySearchAlias = tool({
     description: TOOL_INSTRUCTIONS.memory_search.description,

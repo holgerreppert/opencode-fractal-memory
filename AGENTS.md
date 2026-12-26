@@ -35,7 +35,7 @@ Index only — read `docs/features.md` before editing a feature's implementation
 | Auto work capture | round-end successful edits → `work:` node (`autoCapture`, per-session cap) | `src/application/work-capture.ts` |
 | Intent usefulness-vector | 8-intent classifier + per-node `intentVector`; capture records EVERY `intent:` line per turn (`extractIntentLines`, dedupe `(message_id, raw_text)`); ranking weight parked at 0 (2026-12-26 — the 0.05 activation regressed the SWE ce gate tie; capture stays intact) | `src/application/ranking/intent-dist.ts`, `src/application/intent-observer.ts` |
 | Compaction capture bounds | 12 KB total / 2 KB per entry caps; `embedding: null` in hook (no ONNX mid-turn) | `src/plugin/hooks/compaction.ts` |
-| Ranking module | feature-weighted linear: semantic .45 / bm25 .22 / quality .13 / confidence .05 / usefulness .05 / cost .1 / intent 0 (intent gate parked 2026-12-26; recency = tiebreak) | `src/application/ranking/` |
+| Ranking module | **RRF fusion default `DEFAULT_RRF_K=60`** (won the 2026-12-26 A/B; config `ranking.rrfK`, 0 = linear opt-out; eval `RANK_RRF_K=0` = linear arm); linear model = semantic .45 / bm25 .22 / quality .13 / confidence .05 / usefulness .05 / cost .1 / intent 0 (intent gate parked 2026-12-26; recency = tiebreak) | `src/application/ranking/` |
 | Code graph | `graph` tool; tree-sitter WASM in fresh subprocesses; freshness gate on `shell` (`ensureGraphFresh`) | `src/application/graph/`, `src/tools/graph.ts` |
 | Brain mesh 3D | Desikan-Killiany GLB atlas + brain layout in the visualize tab | `scripts/build-brain-glb.ts` |
 | TUI sidebar | `src/tui.tsx` — discovery via `tui.json` (global/project, NEVER inside the package) | `src/tui.tsx` |

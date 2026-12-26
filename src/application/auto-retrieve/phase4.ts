@@ -24,6 +24,7 @@ export async function wideRetrieve(
   query: string,
   limit: number,
   featureWeights?: Partial<RankWeights>,
+  rrfK?: number,
 ): Promise<Candidate[]> {
   try {
     const { searchNodes } = await import("../search");
@@ -32,6 +33,7 @@ export async function wideRetrieve(
       mode: "hybrid",
       limit,
       featureWeights,
+      ...(rrfK !== undefined ? { rrfK } : {}),
     });
     return results.map(r => ({
       id: r.node.id,
