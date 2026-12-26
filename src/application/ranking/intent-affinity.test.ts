@@ -41,13 +41,26 @@ describe("computeIntentAffinity", () => {
 });
 
 describe("rankCandidates with taskIntent", () => {
-  test("default weight 0: ranking identical with or without taskIntent (P4 gate)", () => {
+  test("gate closed (intent: 0) ranks identical with or without taskIntent", () => {
     const base = candidates();
     const gated = candidates();
-    const without = rankCandidates(base, { recencyRole: "off" });
-    const withIntent = rankCandidates(gated, { taskIntent: "debug", recencyRole: "off" });
+    const closed = { ...DEFAULT_RANK_WEIGHTS, intent: 0 };
+    const without = rankCandidates(base, { weights: closed, recencyRole: "off" });
+    const withIntent = rankCandidates(gated, { weights: closed, taskIntent: "debug", recencyRole: "off" });
     expect(withIntent[0]!.importance).toBeCloseTo(without[0]!.importance, 10);
     // Deterministic tie-break between equal importances — order preserved.
+    expect(withIntent.map(r => r.node.id)).toEqual(without.map(r => r.node.id));
+  });
+
+  test("default weights have the intent gate parked at 0 (2026-12-26)", () => {
+    expect(DEFAULT_RANK_WEIGHTS.intent).toBe(0);
+    // Pre-activation weights (0.45/0.22) — defaults must still sum to 1.0.
+    const sum = Object.values(DEFAULT_RANK_WEIGHTS).reduce((a, b) => a + b, 0);
+    expect(sum).toBeCloseTo(1.0, 10);
+    // Parked at 0 → gate closed by default; a declared taskIntent
+    // no longer reorders (the "gate closed" test covers that explicitly).
+    const without = rankCandidates(candidates(), { recencyRole: "off" });
+    const withIntent = rankCandidates(candidates(), { taskIntent: "debug", recencyRole: "off" });
     expect(withIntent.map(r => r.node.id)).toEqual(without.map(r => r.node.id));
   });
 

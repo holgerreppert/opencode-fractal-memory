@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import { memLog } from "../logging";
+import { createSubagentGate } from "./hooks/subagent-gate";
 import type { ToolDefinition } from "../tools/define-tool";
 import type {
   CompactionEvent,
@@ -41,7 +42,13 @@ export interface PluginContext {
   session: {
     prompt: (input: Record<string, unknown>) => Promise<unknown>;
     context?: (input: Record<string, unknown>) => Promise<unknown>;
+    /** Session metadata (Session.Info: parentID, agent, fork) — drives the subagent gate. */
+    get?: (input: { sessionID: string }) => Promise<unknown>;
     hook: (name: string, cb: (event: never) => Promise<void> | void) => Promise<{ dispose: () => Promise<void> }>;
+  };
+  /** Agent metadata (Agent.Info: mode) — subagent-gate fallback signal. */
+  agent?: {
+    get?: (input: { agentID: string }) => Promise<unknown>;
   };
   tool: {
     hook: (name: string, cb: (event: never) => Promise<void> | void) => Promise<{ dispose: () => Promise<void> }>;
@@ -176,6 +183,15 @@ function applyMessageViews(entries: readonly MessageEntry[]): RuntimeMessage[] {
 export interface PluginSetup {
   handlers: PluginHooks;
   toolMap: Record<string, ToolDefinition>;
+  /**
+   * Inject context into subagent sessions too (config `subagentInjections`,
+   * default false). When false — the default — the context hook skips every
+   * system/messages injection for sessions the subagent gate identifies.
+   */
+  subagentInjections?: boolean | undefined;
+  /** Agent names exempt from the subagent gate (config
+   * `subagentExemptAgents`) — trusted workers that need plugin tools. */
+  subagentExemptAgents?: string[] | undefined;
   /** Shared teardown (stop management server, close store). */
   dispose: () => Promise<void>;
 }
@@ -279,6 +295,18 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
   }
 
   // ---- session.context (system + messages + options) ----------------------
+  // Subagent sessions get no context injections (seed rules, auto-retrieve,
+  // digest lines, …) unless config `subagentInjections` is on. `options`
+  // (generation params) still runs — it injects no context.
+  const isSubagent =
+    setup.subagentInjections === true
+      ? undefined
+      : createSubagentGate({
+          sessionGet: ctx.session.get?.bind(ctx.session),
+          agentGet: ctx.agent?.get?.bind(ctx.agent),
+          exemptAgents: setup.subagentExemptAgents,
+        });
+
   if (handlers.system || handlers.messages || handlers.options) {
     const reg = await ctx.session.hook(
       "context",
@@ -292,7 +320,38 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
           model?: { providerID: string; id: string };
         };
 
-        if (handlers.system) {
+        const decision = isSubagent ? await isSubagent(e.sessionID) : undefined;
+        const gated = decision?.gated ?? false;
+        if (gated && (handlers.system || handlers.messages)) {
+          memLog("debug", "registration", "subagent context injection skipped", {
+            sessionID: e.sessionID,
+          });
+        }
+
+        // Gated sessions also lose our tools: a small local model facing the
+        // full plugin tool surface (memory/context/learn/…) tries to use them
+        // mid-task and derails (lfm3:1.7b retest, 2026-12-21). The context
+        // hook's `tools` map is writable and only affects the outgoing call.
+        // Exempt workers (config `subagentExemptAgents`, e.g. qwen-memory)
+        // keep the tools — they are the retrieval path — but stay gated for
+        // context injections above.
+        if (gated && !decision?.exempt && e.tools) {
+          let removed = 0;
+          for (const id of Object.keys(toolMap)) {
+            if (id in e.tools) {
+              delete e.tools[id];
+              removed++;
+            }
+          }
+          if (removed > 0) {
+            memLog("debug", "registration", "subagent tool list stripped", {
+              sessionID: e.sessionID,
+              removed,
+            });
+          }
+        }
+
+        if (handlers.system && !gated) {
           const system = (e.system ?? []).map((p) => p.text ?? "");
           const pluginEvent: SystemEvent = { sessionID: e.sessionID, system };
           await handlers.system(pluginEvent);
@@ -305,7 +364,7 @@ export async function registerPlugin(ctx: PluginContext, setup: PluginSetup): Pr
           e.system = merged;
         }
 
-        if (handlers.messages) {
+        if (handlers.messages && !gated) {
           const views = toMessageViews(e.messages ?? []);
           const pluginEvent: MessagesEvent = {
             sessionID: e.sessionID,

@@ -2,6 +2,7 @@ import { tool } from "../../tools/define-tool";
 import type { MemoryStore } from "../../storage/sqlite";
 import { MemoryGet, MemorySet, MemoryDelete, MemoryList, MemoryFetch, MemoryReplace } from "../core";
 import { MemorySearch, MemoryDrilldown, MemoryDrilldownQuery } from "../search";
+import type { RankWeights } from "../../application/ranking/weights";
 import type { ToolDefinition } from "../define-tool";
 import { TOOL_INSTRUCTIONS } from "../tool-instructions";
 
@@ -17,9 +18,14 @@ const SUGGESTIONS: Record<string, string> = {
   replace: "\n\n---\nNEXT: `learn(mode=verify, label=<label>)` to certify the updated content.",
 };
 
-export function createMemoryTool(store: MemoryStore, defaultRerankMode?: "keyword" | "cross-encoder") {
+export function createMemoryTool(
+  store: MemoryStore,
+  defaultRerankMode?: "keyword" | "cross-encoder",
+  featureWeights?: Partial<RankWeights> | undefined,
+  rrfK?: number | undefined,
+) {
   const handlers: Record<string, ToolDefinition> = {
-    search: MemorySearch(store, defaultRerankMode),
+    search: MemorySearch(store, defaultRerankMode, featureWeights, rrfK),
     get: MemoryGet(store),
     set: MemorySet(store),
     delete: MemoryDelete(store),

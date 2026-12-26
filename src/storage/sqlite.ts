@@ -9,7 +9,7 @@ import type { MemoryNode, MemoryScope, MemoryNodeLevel, MemoryNodeType, MemoryCa
 import { bumpNodeIntentVector } from "./queries/node-intent";
 import type { MemoryStore } from "../domain/ports/MemoryStore";
 import type { SearchResult, SearchFilter, BM25SearchOptions, TextSearchOptions } from "../domain/ports/SearchStore";
-import { queryListNodes, queryListProjectNames, queryGetNodeByLabel, queryGetNodeByLabelFull, queryGetNodeByPrefix, queryCreateNode, queryUpdateNode, queryDeleteNode } from "./queries/nodes";
+import { queryListNodes, queryListProjectNames, queryGetNodeByLabel, queryGetNodeByLabelFull, queryGetNodeByPrefix, queryGetNodesByIds, queryGetNodesByLabels, queryCreateNode, queryUpdateNode, queryDeleteNode } from "./queries/nodes";
 import { querySearchText, querySearchBM25 } from "./queries/node-search";
 import { queryStoreLinks, queryUpdateLinksForNewNode, queryGetLinks, queryDeleteLinks } from "./queries/links";
 import { queryCreateTemporalEdge, queryGetTemporalEdges, queryExpandWithTemporalEdges, queryDeleteTemporalEdgesForNode } from "./queries/temporal-edges";
@@ -124,6 +124,32 @@ class SqliteMemoryStore implements MemoryStore {
   async getNodeByLabel(scope: MemoryScope, label: string, includeExpired = false): Promise<MemoryNode> {
     const db = await this.getDb(scope);
     return queryGetNodeByLabelFull(db, scope, label, includeExpired);
+  }
+
+  async getNodesByLabels(labels: string[]): Promise<MemoryNode[]> {
+    if (labels.length === 0) return [];
+    const unique = [...new Set(labels)];
+    // Global preferred, then project — mirrors the old per-label getNodeByLabel loop (2 queries total).
+    const globalNodes = await queryGetNodesByLabels(await this.getDb("global"), "global", unique);
+    const byLabel = new Map<string, MemoryNode>();
+    for (const n of globalNodes) if (n.label && !byLabel.has(n.label)) byLabel.set(n.label, n);
+    const missing = unique.filter(l => !byLabel.has(l));
+    if (missing.length > 0) {
+      const projectNodes = await queryGetNodesByLabels(await this.getDb("project"), "project", missing);
+      for (const n of projectNodes) if (n.label && !byLabel.has(n.label)) byLabel.set(n.label, n);
+    }
+    return unique.map(l => byLabel.get(l)).filter((n): n is MemoryNode => n !== undefined);
+  }
+
+  async getNodesByIds(ids: string[]): Promise<MemoryNode[]> {
+    if (ids.length === 0) return [];
+    const now = Date.now();
+    const [globalNodes, projectNodes] = await Promise.all([
+      queryGetNodesByIds(await this.getDb("global"), ids, now),
+      queryGetNodesByIds(await this.getDb("project"), ids, now),
+    ]);
+    // One query per DB instead of one per id (was N+1 in parseCandidates / MMR hydration).
+    return [...globalNodes, ...projectNodes];
   }
 
   async getNodeByPrefix(prefix: string): Promise<MemoryNode | null> {
@@ -251,7 +277,7 @@ class SqliteMemoryStore implements MemoryStore {
   async searchByEmbedding(
     query: number[],
     limit: number = 5,
-    options?: { minLevel?: MemoryNodeLevel | undefined; maxLevel?: MemoryNodeLevel | undefined; levelWeights?: Partial<Record<MemoryNodeLevel, number>> | undefined; queryText?: string | undefined; minUsefulness?: number | undefined; rerank?: boolean | undefined; rerankMode?: "keyword" | "cross-encoder" | undefined; bm25Scores?: Map<string, number> | undefined; projectName?: string | undefined; temporalBoost?: { nodeIds: string[]; edgeType?: string; boostFactor?: number } | undefined; temporalHops?: number | undefined; categoryFilter?: MemoryCategory | undefined; typeFilter?: MemoryNodeType | undefined; intent?: SearchIntent | undefined; taskIntent?: TaskIntent | undefined; tagsFilter?: string[] | undefined; featureWeights?: Partial<RankWeights> | undefined }
+    options?: { minLevel?: MemoryNodeLevel | undefined; maxLevel?: MemoryNodeLevel | undefined; levelWeights?: Partial<Record<MemoryNodeLevel, number>> | undefined; queryText?: string | undefined; minUsefulness?: number | undefined; rerank?: boolean | undefined; rerankMode?: "keyword" | "cross-encoder" | undefined; bm25Scores?: Map<string, number> | undefined; projectName?: string | undefined; scope?: MemoryScope | "all" | undefined; temporalBoost?: { nodeIds: string[]; edgeType?: string; boostFactor?: number } | undefined; temporalHops?: number | undefined; categoryFilter?: MemoryCategory | undefined; typeFilter?: MemoryNodeType | undefined; intent?: SearchIntent | undefined; taskIntent?: TaskIntent | undefined; tagsFilter?: string[] | undefined; featureWeights?: Partial<RankWeights> | undefined; rrfK?: number | undefined }
   ): Promise<SearchResult[]> {
     const nodes = await searchByEmbeddingFn((s) => this.getDb(s), query, limit, options);
     return nodes.map(n => ({ node: n, score: n.importance }));
@@ -260,11 +286,12 @@ class SqliteMemoryStore implements MemoryStore {
   async searchText(scope: MemoryScope | "all", query: string, options?: TextSearchOptions): Promise<SearchResult[]> {
     const limit = options?.limit ?? 100;
     const scopes: MemoryScope[] = scope === "all" ? ["global", "project"] : [scope];
-    const results: SearchResult[] = [];
-    for (const s of scopes) {
+    // Scope DB lookups in parallel (review #8: was a sequential await loop).
+    const parts = await Promise.all(scopes.map(async (s) => {
       const db = await this.getDb(s);
-      results.push(...querySearchText(db, s, query, limit, options?.projectName, options as SearchFilter | undefined));
-    }
+      return querySearchText(db, s, query, limit, options?.projectName, options as SearchFilter | undefined);
+    }));
+    const results: SearchResult[] = parts.flat();
     results.sort((a, b) => b.score - a.score);
     return results.slice(0, limit);
   }
@@ -274,11 +301,12 @@ class SqliteMemoryStore implements MemoryStore {
     const terms = query.toLowerCase().replace(/[^\w\s]/g, " ").split(/\s+/).filter(t => t.length >= 2);
     if (terms.length === 0) return [];
     const scopes: MemoryScope[] = scope === "all" ? ["global", "project"] : [scope];
-    const results: SearchResult[] = [];
-    for (const s of scopes) {
+    // Scope DB lookups in parallel (review #8: was a sequential await loop).
+    const parts = await Promise.all(scopes.map(async (s) => {
       const db = await this.getDb(s);
-      results.push(...querySearchBM25(db, s, terms, limit, options?.projectName, options as SearchFilter | undefined));
-    }
+      return querySearchBM25(db, s, terms, limit, options?.projectName, options as SearchFilter | undefined);
+    }));
+    const results: SearchResult[] = parts.flat();
     results.sort((a, b) => b.score - a.score);
     return results.slice(0, limit);
   }
@@ -322,13 +350,36 @@ class SqliteMemoryStore implements MemoryStore {
   async getFractalStats(scope: MemoryScope | "all", projectName?: string): Promise<FractalStats> {
     return getFractalStatsFn(
       (s) => this.listNodes(s, undefined, undefined, undefined, undefined, projectName),
-      (id) => this.getNode(id),
+      (key) => this.resolveNodeKey(key),
       scope
     );
   }
 
+  /**
+   * parentIds entries may be node IDs (normal) OR labels — the hub tool
+   * instructs agents to pass "arch:*,fact:*" labels (project_hub even claims
+   * "the store will resolve label→id"), but no resolution existed: the
+   * fractal walkers called getNode() only, a label parent threw, and the
+   * drilldown chain stopped at depth 0 — the hub's root→leaf read path showed
+   * no ancestry for every label-parented node. Resolve id-first, then label
+   * (project, then global); rethrow the original id error if neither hits so
+   * dead parents still fail open (walkers catch and stop).
+   */
+  private async resolveNodeKey(key: string): Promise<MemoryNode> {
+    try {
+      return await this.getNode(key);
+    } catch (idErr) {
+      for (const scope of ["project", "global"] as MemoryScope[]) {
+        try {
+          return await this.getNodeByLabel(scope, key);
+        } catch { /* try the other scope */ }
+      }
+      throw idErr;
+    }
+  }
+
   async retrieveFractal(id: string, maxDepth: number = 10): Promise<FractalRetrievalResult> {
-    return retrieveFractalFn((id) => this.getNode(id), id, maxDepth);
+    return retrieveFractalFn((key) => this.resolveNodeKey(key), id, maxDepth);
   }
 
   async detectTopicBoundaries(
@@ -521,6 +572,7 @@ class SqliteMemoryStore implements MemoryStore {
       rerankScores?: number[];
       rerankStrategy?: string;
       rerankDurationMs?: number;
+      stageTimings?: Record<string, number>;
       injectedNodeTypes?: Record<string, number>;
       activeTypeBoosts?: Record<string, number>;
     }
@@ -560,6 +612,7 @@ class SqliteMemoryStore implements MemoryStore {
     preRerankIds: string[] | null; postRerankIds: string[] | null;
     rerankScores: number[] | null; rerankStrategy: string | null;
     rerankDurationMs: number | null;
+    stageTimings: Record<string, number> | null;
     injectedNodeTypes: Record<string, number> | null;
     activeTypeBoosts: Record<string, number> | null;
     injectedContent: Array<{ label: string; type: string; snippet: string }> | null;
@@ -604,8 +657,8 @@ class SqliteMemoryStore implements MemoryStore {
     return this.injectionStore.countIntentLines(sessionId);
   }
 
-  async hasIntentForMessage(messageId: string): Promise<boolean> {
-    return this.injectionStore.hasIntentForMessage(messageId);
+  async hasIntentForMessage(messageId: string, rawText?: string | undefined): Promise<boolean> {
+    return this.injectionStore.hasIntentForMessage(messageId, rawText);
   }
 
   async getInjectionNodeIds(sessionId: string, limit?: number): Promise<string[]> {

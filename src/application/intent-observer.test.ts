@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { extractIntentLine, captureRoundIntent, captureSessionIntent } from "./intent-observer";
+import { extractIntentLine, extractIntentLines, captureRoundIntent, captureSessionIntent } from "./intent-observer";
 import type { MemoryStore } from "../storage/sqlite";
 import type { SessionApi } from "../plugin/session-api";
 import type { SessionMessage } from "../plugin/messages";
@@ -23,7 +23,7 @@ function fakeStore(opts: { count?: number; has?: boolean; injected?: string[] } 
     async countIntentLines(_sessionId: string): Promise<number> {
       return opts.count ?? stored.length;
     },
-    async hasIntentForMessage(_messageId: string): Promise<boolean> {
+    async hasIntentForMessage(_messageId: string, _rawText?: string | undefined): Promise<boolean> {
       return opts.has ?? false;
     },
     async logIntentLine(
@@ -77,6 +77,21 @@ describe("extractIntentLine", () => {
   });
 });
 
+describe("extractIntentLines", () => {
+  test("extracts every intent line", () => {
+    expect(extractIntentLines("intent: first\nintent: second")).toEqual(["first", "second"]);
+  });
+
+  test("caps each line at 30 words", () => {
+    const long = "intent: " + Array.from({ length: 40 }, (_, i) => `w${i}`).join(" ");
+    expect(extractIntentLines(long)).toEqual([Array.from({ length: 30 }, (_, i) => `w${i}`).join(" ")]);
+  });
+
+  test("returns empty when none", () => {
+    expect(extractIntentLines("no intent here")).toEqual([]);
+  });
+});
+
 describe("captureRoundIntent", () => {
   test("captures the newest assistant intent line", async () => {
     const { store, stored } = fakeStore();
@@ -86,11 +101,27 @@ describe("captureRoundIntent", () => {
       msg("user", "now check it after restart", "m3"),
       msg("assistant", "all green\nintent: verifying the replay fix after restart", "m4"),
     ]);
-    expect(status).toContain("intent round 1");
-    expect(stored).toHaveLength(1);
+    expect(status).toContain("intent round 2");
+    expect(status).toContain('q="verifying the replay fix after restart"');
+    expect(status).toContain('q="debugging the reload 404"');
+    expect(stored).toHaveLength(2);
     expect(stored[0]!.rawText).toBe("verifying the replay fix after restart");
     expect(stored[0]!.messageId).toBe("m4");
     expect(stored[0]!.turn).toBe(1);
+    expect(stored[1]!.rawText).toBe("debugging the reload 404");
+    expect(stored[1]!.messageId).toBe("m2");
+    expect(stored[1]!.turn).toBe(2);
+  });
+
+  test("records every intent line in one message", async () => {
+    const { store, stored } = fakeStore();
+    const status = await captureRoundIntent(store, "ses_a", [
+      msg("assistant", "intent: first task\nintent: second task", "a1"),
+    ]);
+    expect(status).toContain('q="first task"');
+    expect(status).toContain('q="second task"');
+    expect(stored).toHaveLength(2);
+    expect(stored.map(r => r.rawText)).toEqual(["first task", "second task"]);
   });
 
   test("hashes the last user message", async () => {

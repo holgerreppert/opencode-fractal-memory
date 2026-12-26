@@ -65,13 +65,14 @@ Published `0.8.6` (opencode 2.x V2-only entry, `sqlite-vec v0.1.9` brute-force, 
 - **Multi-hop temporal expansion** — temporally adjacent nodes (NEXT / DURING_SESSION edges) expanded up to 3 hops with 0.7^depth score decay, configurable via `temporal_hops` arg
 - **Fractal retrieval** — drill-down from high-level summaries to granular details
 - **Automatic compression** — periodically summarizes low-level nodes into progressively higher-level abstractions (4 levels + LLM-powered summaries)
-- **Auto-retrieve (agent-pull model)** — reranks agent's `memory(mode="search")` results via Ollama LLM judge, in-process ONNX cross-encoder, or pure-JS fallback scoring (keyword overlap + metadata). No auto-injection — the agent pulls what it needs
+- **Auto-retrieve (two paths)** — **P2 agent-pull**: reranks the agent's `memory(mode="search")` results via Ollama LLM judge, in-process ONNX cross-encoder, or pure-JS fallback scoring (keyword overlap + metadata), behind a fail-closed gate (`minScore` 0.3, Δ0.15, at most one query refinement per session) followed by MMR selection. **P1 auto-inject** (opt-in, `autoRetrieve.enabled`): on each user turn searches memory and splices a `<memory_context>` block into the prompt — pressure-aware importance thresholds, per-session seen-set dedup (restart-proof), 30 s cooldown, post-hoc usefulness judging (+0.5 cited / −0.25 uncited)
 - **Ollama / cross-encoder reranking** — dual-strategy reranking: LLM judge (via Ollama) or in-process ONNX cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2`) for better relevance, plus a zero-dep fallback scorer when neither is available
 - **Rerank intent system** — agents can signal what type of information to prioritize (facts, concepts, rules, etc.) via `pref:rerank-intent` preference node; scoring boosts matching node types
 - **LLM compression** — uses LLM to generate richer summaries instead of regex extraction
 - **Auto-distill** — automatically extracts actionable rules from lesson nodes into `### Auto-Learned` section
 - **Purpose-centric lessons** — at session idle, auto-extracts a distilled `lesson` node (type `lesson`, label `lesson:<ts>`, tag `sig:<failed-tools>`) from the session's failed tool calls — what failed, on which files, and how to avoid it next time. ArcticMem-style dedup: a lesson whose failure signature already exists is skipped. Config: `autoLessons {enabled (default true), minFailures (2), useLlm}`. Optional LLM pass generates concrete prevention rules. Impl at `src/application/lesson-extraction.ts`
 - **Auto work capture** — the success-mirror of auto-lessons: at session idle, distills a `work:<ts>` knowledge node (type `knowledge`, tag `sess:<sessionId>`) from the session's successful edit/write tool calls — files touched + tools used, optional LLM "what was done" summary. So failures become `lesson:` nodes AND completed work becomes `work:` nodes — neither direction of session history is lost. Config: `autoCapture {enabled (default true), minEdits (1), useLlm (false), maxPerSession (3)}`. Dedup: per-session cap via `sess:` tag. Impl at `src/application/work-capture.ts`
+- **Hybrid fusion = RRF by default** — candidate lists fuse via reciprocal-rank fusion (`DEFAULT_RRF_K = 60`, `rankByRRF`: 1/(k+rank) over semantic + BM25 ranks) — it won the 2026-12-26 RRF-vs-weighted A/B on **every** metric of both benchmark suites (SWE-ContextBench HitRate@10 +5.1 keyword / +1.0 cross-encoder; LoCoMo all 5 categories +5.0 to +14.8). Applies uniformly to every embedding search (memory tool, auto-retrieve, MCP, dashboard). Config `ranking.rrfK` (int 0–1000): **0 = opt-out back to the feature-weighted linear model** (semantic .45 / bm25 .22 / quality .13 / confidence .05 / usefulness .05 / cost .1 / intent 0). Eval: `bun run test:slow` runs the RRF default, `RANK_RRF_K=0` runs the linear arm
 - **Purpose-based search ranking** — RRF final scoring applies a quality multiplier: curated purpose labels (`lesson:`/`decision:`/`convention:`/`fact:` ×1.3, `knowledge:`/`rule:`/`skill:` ×1.25, `plan:`/`task:` ×1.1) are boosted while `storedcontext` session dumps (×0.5) and `middle-term:`/`[history]` snapshots (×0.6) are demoted, so distilled knowledge outranks raw session noise
 - **Intent-aware retrieval** — `searchByEmbedding` accepts `intent` (read/edit/debug/discovery) and boosts purpose-typed nodes per intent: `debug`→`lesson`/`bug`/`fix`, `read`→`knowledge`/`concept`/`architecture`, `edit`→`convention`/`decision`/`preference` (×1.4 each)
 - **Predictive rating** — adjusts memory usefulness scores over time based on usage patterns
@@ -120,6 +121,7 @@ Published `0.8.6` (opencode 2.x V2-only entry, `sqlite-vec v0.1.9` brute-force, 
 - **Auto-edge creation** — `memory(mode="set")` auto-creates NEXT edges (session chaining) and REFERENCES edges (from `label:xxx` patterns) during active sessions
 - **Synthetic evaluation** — 79-node/175-QA benchmark dataset for reproducible retrieval quality metrics (HitRate, Recall, Precision, MRR)
 - **Sub-agents** — `memory-hints`, `memory-researcher`, and `translate` agents for guided interaction
+- **Subagent injection gate** — child (subagent) sessions receive **no plugin context and no plugin tools** by default: `createSubagentGate` detects subagent sessions fail-open (cached `session.get` → `parentID`, forks never gated; `agent.get` → `mode === "subagent"`), the `session.context` hook then skips every injection handler, and the outgoing `setup.toolMap` entries are stripped from the tool list (small models fixated on those tool definitions mid-task). Config: `subagentInjections` (default `false` = gate ON) and `subagentExemptAgents` (default `[]` — named agents keep the tools but still get no injections). Impl: `src/plugin/hooks/subagent-gate.ts`
 - **Agent tool proactivity** — three mechanisms to ensure the agent proactively uses the right tools instead of defaulting to read/grep/glob/shell:
   - **Directive tool descriptions** — all consolidated tool descriptions live in `src/tools/tool-instructions.ts` and say "USE INSTEAD OF X" and "USE WHEN Y" with explicit triggers and token-cost comparisons
   - **Pre-execution guard hook** — `tool.before` hook intercepts read/grep/glob/shell calls and injects a `[cost-saver]` hint when the code graph has a cheaper alternative. Impl at `src/plugin/hooks/tool-before-guard.ts`
@@ -355,6 +357,8 @@ Create `~/.config/opencode/opencode-mem.json` to customize (optional — all def
 | `toolDedup` | bool | `true` | Deduplicate repeated identical tool calls within a turn |
 | `errorPruning` | bool | `false` | Replace errored tool call inputs with placeholders after 4 turns |
 | `loopGuard` | obj | `{enabled: true, threshold: 3, maxNudges: 1}` | Redirect (one line per turn) after N consecutive identical tool failures |
+| `subagentInjections` | bool | `false` | Allow plugin context injections in subagent sessions — `false` (default) = gate ON: child sessions get no injections AND no plugin tools |
+| `subagentExemptAgents` | string[] | `[]` | Agents exempt from the tool strip only (injections stay off) — e.g. `["qwen-memory"]` for a memory-retriever subagent |
 | `commandCompression.relevanceTrimmingEnabled` | bool | `false` | Signal-word relevance trimming of command output |
 | `commandCompression.relevanceTrimmingThreshold` | float | `0.15` | Min TF-IDF score to keep a line |
 | `commandCompression.relevanceTrimmingMinKeep` | int | `5` | Min lines to keep regardless |
@@ -655,6 +659,8 @@ The plugin ships with two agent instruction files for specialized memory interac
 
 These are loaded by OpenCode's agent system and provide structured guidance for memory operations.
 
+> **Note:** subagent sessions run under the injection gate — by default they receive no plugin context and no plugin tools. A subagent that needs `memory`/`project_hub` must be listed in `subagentExemptAgents` (tools restored, injections stay off) or the gate disabled via `subagentInjections: true`.
+
 ## Management App
 
 A local web UI for browsing, searching, and editing memory — available when the plugin is active.
@@ -888,7 +894,7 @@ The plugin hooks into the OpenCode agent via the Plugin SDK. Here's the exact pe
 | **Tool execution can be skipped** | Only `tool.execute.before` handlers (re-read-elimination, graph-tools) can short-circuit execution by pre-filling the output |
 | **Post-processing feeds the next turn** | `tool.execute.after` modifies tool results that will be sent back to the LLM on the *next* iteration of Phase 2 |
 | **Graceful degradation** | Every handler is wrapped in a try/catch in `hooks.ts` — a single handler failure never crashes the agent |
-| **No auto-injection for memory** | By default, memory retrieval is agent-driven (`memory(mode="search")`/`memory(mode="get")`). The `messages.transform` hook is an opt-in alternative |
+| **Agent-pull memory by default** | Memory retrieval is agent-driven (`memory(mode="search")`/`memory(mode="get")`). Auto-injection is opt-in (`autoRetrieve.enabled`), and subagent sessions are always gated off regardless (`subagentInjections` default `false`) |
 
 ### Source Map
 

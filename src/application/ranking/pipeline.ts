@@ -8,6 +8,13 @@ import { computeRecencyScore } from "../../storage/queries/search-helpers";
 import { cosineSimilarity } from "../../math";
 import { memLog } from "../../logging";
 
+/** Shipped ranking default: RRF fusion k (won the 2026-12-26 RRF-vs-weighted
+ * A/B — every metric, both benchmark suites). 0 = explicit opt-out back to
+ * the feature-weighted linear model. Single source of truth: config schema
+ * default, DEFAULT_CONFIG, searchNodes fallback and the eval harness all
+ * import this. */
+export const DEFAULT_RRF_K = 60;
+
 export interface RankCandidate {
   node: MemoryNode;
   semanticScore: number;
@@ -16,9 +23,9 @@ export interface RankCandidate {
 
 export interface RankOptions {
   weights?: RankWeights | undefined;
-  /** RRF fusion constant k (1/(k+rank)). When set, candidates are fused by
+  /** RRF fusion constant k (1/(k+rank)). When > 0, candidates are fused by
    * reciprocal rank of semantic + BM25 scores instead of the feature-weighted
-   * linear model. Default (unset) keeps the linear model. */
+   * linear model. Default = DEFAULT_RRF_K (60); 0 = linear opt-out. */
   rrfK?: number | undefined;
   levelWeights?: Partial<Record<MemoryNodeLevel, number>> | undefined;
   intent?: SearchIntent | undefined;
@@ -66,7 +73,7 @@ export interface RankedResult {
  * re-stamps last_accessed, so summaries can't self-renew recency forever).
  */
 export function rankCandidates(candidates: RankCandidate[], options: RankOptions = {}): RankedResult[] {
-  if (options.rrfK !== undefined) {
+  if (options.rrfK !== undefined && options.rrfK > 0) {
     return rankByRRF(candidates, options);
   }
 

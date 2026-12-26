@@ -11,6 +11,7 @@ import type {
 } from "../domain/ports/MemoryStore";
 import type { SearchStore, SearchResult } from "../domain/ports/SearchStore";
 import type { RankWeights } from "./ranking/weights";
+import { DEFAULT_RRF_K } from "./ranking/pipeline";
 
 /**
  * Unified search mode. `hybrid` (default) fuses semantic + BM25 with the
@@ -97,7 +98,9 @@ export async function searchNodes(
     ...filterOpts,
   };
   if (opts.minUsefulness !== undefined) options!.minUsefulness = opts.minUsefulness;
-  if (opts.rrfK !== undefined) options!.rrfK = opts.rrfK;
+  // Shipped ranking default: RRF (DEFAULT_RRF_K) applies to every embedding
+  // search that doesn't explicitly override; rrfK: 0 = linear opt-out.
+  options!.rrfK = opts.rrfK ?? DEFAULT_RRF_K;
   if (opts.projectName !== undefined) options!.projectName = projectName;
   if (opts.temporalHops !== undefined && opts.temporalHops > 0) options!.temporalHops = opts.temporalHops;
   if (opts.intent !== undefined) options!.intent = opts.intent;
@@ -106,6 +109,10 @@ export async function searchNodes(
   if (opts.rerankMode !== undefined) options!.rerankMode = opts.rerankMode;
   if (opts.source !== undefined) options!.source = opts.source;
   if (opts.featureWeights !== undefined) options!.featureWeights = opts.featureWeights;
+  // Only forward when the caller EXPLICITLY asked for a scope — searchNodes
+  // defaults opts.scope to "all" for bm25/text, and forwarding that default
+  // would widen the legacy hybrid scopes (projectName-derived) to both DBs.
+  if (opts.scope !== undefined) options!.scope = opts.scope;
 
   return store.searchByEmbedding(embedding, limit, options);
 }

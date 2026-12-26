@@ -106,6 +106,7 @@ export async function searchByEmbedding(
     subtask?: MemorySubtask | undefined;
     tagsFilter?: string[] | undefined;
     featureWeights?: Partial<RankWeights> | undefined;
+    scope?: MemoryScope | "all" | undefined;
   }
 ): Promise<MemoryNode[]> {
   const weights: RankWeights = { ...DEFAULT_RANK_WEIGHTS, ...(options?.featureWeights ?? {}) };
@@ -113,7 +114,12 @@ export async function searchByEmbedding(
   const doRerank = options?.rerank ?? false;
   const queryText = options?.queryText ?? "";
 
-  const scopes: MemoryScope[] = options?.projectName !== undefined ? ["project"] : ["global"];
+  // Scope selection: an explicit option wins ("all" = both DBs, else the
+  // named scope). Without it the legacy contract holds — no projectName =
+  // global only, projectName = project only (both pinned by search.test.ts).
+  const scopes: MemoryScope[] = options?.scope !== undefined
+    ? options.scope === "all" ? ["global", "project"] : [options.scope]
+    : options?.projectName !== undefined ? ["project"] : ["global"];
 
   // Prefer sqlite-vec brute-force (vec_distance_cosine) — no HNSW rebuild, no JSON persistence.
   // Falls back to HNSW if extension fails to load.
@@ -128,7 +134,9 @@ export async function searchByEmbedding(
       try {
         const db = await getDb(scope);
         loadVecExtension(db);
-        const vecResults = vecBruteSearch(db, query, poolSize, scope, options?.projectName);
+        // project_name only narrows the PROJECT db — passing it for the
+        // global scope would wrongly exclude global nodes (NULL project_name).
+        const vecResults = vecBruteSearch(db, query, poolSize, scope, scope === "project" ? options?.projectName : undefined);
         if (vecResults.length > 0) {
           totalResults += vecResults.length;
           for (const r of vecResults) {

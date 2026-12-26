@@ -3,6 +3,8 @@ export interface InjectionStore {
     injectedNodeCount: number; injectedTokens: number; injectionMode: string;
     queryText?: string; preRerankIds?: string[]; postRerankIds?: string[];
     rerankScores?: number[]; rerankStrategy?: string; rerankDurationMs?: number;
+    /** Per-stage latency in ms (e.g. {search, judge, rerank, gate, total}). */
+    stageTimings?: Record<string, number>;
     injectedNodeTypes?: Record<string, number>;
     activeTypeBoosts?: Record<string, number>;
     injectedContent?: Array<{ label: string; type: string; snippet: string }>;
@@ -16,6 +18,7 @@ export interface InjectionStore {
     preRerankIds: string[] | null; postRerankIds: string[] | null;
     rerankScores: number[] | null; rerankStrategy: string | null;
     rerankDurationMs: number | null;
+    stageTimings: Record<string, number> | null;
     injectedNodeTypes: Record<string, number> | null;
     activeTypeBoosts: Record<string, number> | null;
     injectedContent: Array<{ label: string; type: string; snippet: string }> | null;
@@ -36,7 +39,7 @@ export interface InjectionStore {
     messageId: string | null; partId: string | null;
   }>>;
   countIntentLines(sessionId: string): Promise<number>;
-  hasIntentForMessage(messageId: string): Promise<boolean>;
+  hasIntentForMessage(messageId: string, rawText?: string | undefined): Promise<boolean>;
   getInjectionNodeIds(sessionId: string, limit?: number): Promise<string[]>;
   markInjectionProcessed(id: number): Promise<void>;
   migrateFromProjectDb(): Promise<number>;

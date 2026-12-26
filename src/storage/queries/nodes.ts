@@ -159,6 +159,32 @@ export async function queryGetNodeByLabelFull(db: Database, scope: MemoryScope, 
   return { ...rowToNode(row), accessCount: row.access_count + 1 };
 }
 
+/** Batch by-id fetch (mirrors getNodeByLabel default: expired excluded, no access-count bump). */
+export async function queryGetNodesByIds(db: Database, ids: string[], now = Date.now()): Promise<MemoryNode[]> {
+  if (ids.length === 0) return [];
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = db.query(
+    `SELECT * FROM memory_nodes WHERE id IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ?)`,
+  ).all(...ids, now) as SqliteNode[];
+  return rows.map(rowToNode);
+}
+
+/** Batch by-label fetch within one scope (mirrors getNodeByLabel default: expired excluded, no access-count bump). Invalid labels are skipped — the caller falls back to a synthetic candidate for them. */
+export async function queryGetNodesByLabels(db: Database, scope: MemoryScope, labels: string[], includeExpired = false): Promise<MemoryNode[]> {
+  const safeLabels: string[] = [];
+  for (const l of labels) {
+    try { safeLabels.push(validateLabel(l)); } catch { /* skip invalid — caller handles as not-found */ }
+  }
+  if (safeLabels.length === 0) return [];
+  const placeholders = safeLabels.map(() => "?").join(",");
+  const sql = includeExpired
+    ? `SELECT * FROM memory_nodes WHERE scope = ? AND label IN (${placeholders})`
+    : `SELECT * FROM memory_nodes WHERE scope = ? AND label IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ?)`;
+  const params: (string | number)[] = includeExpired ? [scope, ...safeLabels] : [scope, ...safeLabels, Date.now()];
+  const rows = db.query(sql).all(...params) as SqliteNode[];
+  return rows.map(rowToNode);
+}
+
 export async function queryGetNodeByPrefix(db: Database, prefix: string): Promise<MemoryNode | null> {
   const rows = db.query("SELECT * FROM memory_nodes WHERE id LIKE ?").all(`${prefix}%`) as SqliteNode[];
   
@@ -384,19 +410,24 @@ export async function queryUpdateNode(
   id: string,
   updates: Partial<Pick<MemoryNode, "content" | "summary" | "keywords" | "level" | "parentIds" | "importance" | "type" | "category" | "supertype" | "domain" | "tags" | "source" | "metadata" | "embedding" | "embeddingSegments" | "sticky" | "ttlDays" | "confidence" | "verificationCount" | "usefulnessScore" | "timesHelpful" | "derivedFrom" | "derivation" | "status" | "validFrom" | "validUntil" | "supersedesId" | "contentHash" | "subtask">>
 ): Promise<void> {
-  // Auto-generate summary/keywords if content changes and they were not explicitly provided (mandatory short summary)
-  if (updates.content !== undefined && updates.summary === undefined && updates.keywords === undefined) {
-    const existing = db.query("SELECT label, summary FROM memory_nodes WHERE id = ?").get(id) as { label: string | null; summary: string | null } | null;
-    const labelForKw = existing?.label ?? null;
-    (updates as unknown as Record<string, unknown>).summary = generateFallbackSummary(updates.content as string);
-    (updates as unknown as Record<string, unknown>).keywords = generateFallbackKeywords(updates.content as string, labelForKw, updates.summary as unknown as string);
-  } else if (updates.content !== undefined && updates.summary === undefined) {
-    (updates as unknown as Record<string, unknown>).summary = generateFallbackSummary(updates.content as string);
-  } else if (updates.content !== undefined && updates.keywords === undefined) {
-    const existing = db.query("SELECT label, summary FROM memory_nodes WHERE id = ?").get(id) as { label: string | null; summary: string | null } | null;
-    const labelForKw = existing?.label ?? null;
-    const summaryForKw = (updates.summary as string | null) ?? existing?.summary ?? null;
-    (updates as unknown as Record<string, unknown>).keywords = generateFallbackKeywords(updates.content as string, labelForKw, summaryForKw);
+  // Summary: regenerate when content changes and no summary was provided
+  // (mandatory short summary). Keywords follow a FILL-IF-MISSING policy
+  // (decision 2026-12-24, policy "a"): curated keywords are never clobbered
+  // by a content-only update — they are generated only when the row has none.
+  if (updates.content !== undefined) {
+    if (updates.summary === undefined) {
+      (updates as unknown as Record<string, unknown>).summary = generateFallbackSummary(updates.content as string);
+    }
+    if (updates.keywords === undefined) {
+      const existing = db.query("SELECT label, summary, keywords FROM memory_nodes WHERE id = ?").get(id) as { label: string | null; summary: string | null; keywords: string | null } | null;
+      const existingKeywords = existing?.keywords;
+      const hasCuratedKeywords = existingKeywords != null && existingKeywords.trim() !== "";
+      if (!hasCuratedKeywords) {
+        const labelForKw = existing?.label ?? null;
+        const summaryForKw = (updates.summary as string | null) ?? existing?.summary ?? null;
+        (updates as unknown as Record<string, unknown>).keywords = generateFallbackKeywords(updates.content as string, labelForKw, summaryForKw);
+      }
+    }
   }
   const setClauses: string[] = ["updated_at = ?"];
   const params: (string | number | Buffer | null)[] = [Date.now()];

@@ -6,6 +6,7 @@ import { createSqliteMemoryStore } from "../storage/sqlite";
 import type { MemoryStore, MemoryNode } from "../storage/types";
 import { labelForExperience, loadRelationshipLinks } from "../../scripts/benchmark/datasets/swe-context";
 import { seedSweContextDatabase, SWE_CONTEXT_PROJECT_NAME } from "../../scripts/benchmark/seed-swe-context";
+import { DEFAULT_RRF_K } from "../application/ranking/pipeline";
 
 const KS = [3, 5, 10];
 
@@ -118,6 +119,10 @@ describe("SWE-ContextBench retrieval quality", () => {
   });
 
   const runMode = async (mode: "keyword" | "cross-encoder"): Promise<PerRepo> => {
+    // RRF-vs-weighted A/B: the shipped default is RRF (DEFAULT_RRF_K=60,
+    // won the 2026-12-26 A/B). RANK_RRF_K overrides it; RANK_RRF_K=0 runs
+    // the linear-model arm for comparison.
+    const rrfK = process.env.RANK_RRF_K !== undefined ? Number(process.env.RANK_RRF_K) : DEFAULT_RRF_K;
     const perRepo = new Map<string, Map<number, Metrics>>();
 
     for (const [repo, entries] of byRepo) {
@@ -135,6 +140,7 @@ describe("SWE-ContextBench retrieval quality", () => {
           rerank: true,
           rerankMode: mode,
           temporalHops: 1,
+          ...(rrfK > 0 ? { rrfK } : {}),
           projectName: SWE_CONTEXT_PROJECT_NAME,
         });
 
@@ -165,7 +171,7 @@ describe("SWE-ContextBench retrieval quality", () => {
     return perRepo;
   };
 
-  test("cross-encoder rerank beats keyword baseline on HitRate@10", async () => {
+  test("retrieval quality floors: best HitRate@10 ≥ linear-era best (86.9%)", async () => {
     console.log(`\n=== Rerank mode: keyword (baseline) ===`);
     const kwPerRepo = await runMode("keyword");
     const kw = summarize(kwPerRepo);
@@ -179,9 +185,14 @@ describe("SWE-ContextBench retrieval quality", () => {
     expect(kwPerRepo.size).toBeGreaterThanOrEqual(4);
     expect(kw.totalN).toBeGreaterThanOrEqual(50);
     expect(kw.overallHit5).toBeGreaterThan(0);
-    // The feature-weighted linear model already ranks strongly on precision
-    // (@5): keyword beats cross-encoder there. The cross-encoder's value is
-    // recall — it surfaces more relevant items inside the top-10.
-    expect(ce.overallHit10).toBeGreaterThan(kw.overallHit10);
+    // RRF (k=60, shipped default since the 2026-12-26 A/B) inverted the
+    // kw/ce ordering: keyword's cheap top-10 recall now edges the
+    // cross-encoder (88.9% vs 87.9% @10), so the old "ce > kw" premise no
+    // longer holds under either fusion mode. Gate on absolute floors that
+    // hold under BOTH arms — values are FRACTIONS (0..1), not percents
+    // (measured 2026-12-26: linear kw 83/99, ce 86/99 · RRF kw 88/99, ce 87/99).
+    expect(kw.overallHit10).toBeGreaterThanOrEqual(0.83);
+    expect(ce.overallHit10).toBeGreaterThanOrEqual(0.86);
+    expect(Math.max(kw.overallHit10, ce.overallHit10)).toBeGreaterThanOrEqual(0.865);
   }, 480000);
 });

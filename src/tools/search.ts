@@ -3,6 +3,7 @@ import type { MemoryStore } from "../storage/sqlite";
 import type { MemoryDomain, MemoryNodeLevel, MemoryNodeType, MemorySubtask, TaskIntent } from "../storage/types";
 import { estimateTokens, generateEmbedding } from "../infrastructure/llm/embeddings";
 import { searchNodes } from "../application/search";
+import type { RankWeights } from "../application/ranking/weights";
 import { getActiveRerankMode } from "../application/dream-rsi/replay-evaluator";
 import { resolveNode, wrapWithContextWarning, wrapWithTracking, lastSearchResults } from "./shared";
 
@@ -54,12 +55,18 @@ export function MemoryDrilldown(store: MemoryStore) {
   return wrapWithTracking(t, store, "memory_drilldown");
 }
 
-export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" | "cross-encoder") {
+export function MemorySearch(
+  store: MemoryStore,
+  defaultRerankMode?: "keyword" | "cross-encoder",
+  featureWeights?: Partial<RankWeights> | undefined,
+  rrfK?: number | undefined,
+) {
   const t = tool({
     description: "Search memory for relevant context. Results may be re-ordered by relevance to your current reasoning via auto-retrieve reranking.",
     args: {
       query: tool.schema.string().describe("Search query text"),
       limit: tool.schema.number().int().positive().optional().describe("Maximum results to return (default 10)"),
+      scope: tool.schema.enum(["global", "project", "all"]).optional().describe("Scope: global=cross-project rules, project=current repo (default), all=both"),
       min_level: tool.schema.number().int().nonnegative().optional().describe("Minimum compression level (0=raw, 5=highest)"),
       max_level: tool.schema.number().int().nonnegative().optional().describe("Maximum compression level"),
       min_usefulness: tool.schema.number().min(0).max(5).optional().describe("Minimum usefulness score filter"),
@@ -93,6 +100,9 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
         typeFilter?: MemoryNodeType;
         temporalHops?: number;
         tagsFilter?: string[];
+        featureWeights?: Partial<RankWeights> | undefined;
+        rrfK?: number | undefined;
+        scope?: "global" | "project" | "all" | undefined;
       } = {
         rerank: args.rerank ?? true,
       };
@@ -109,6 +119,8 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
           : "memory-search:learned";
       if (args.subtask !== undefined) options.subtask = args.subtask as MemorySubtask;
       if (args.task_intent !== undefined) options.taskIntent = args.task_intent;
+      if (featureWeights !== undefined) options.featureWeights = featureWeights;
+      if (rrfK !== undefined) options.rrfK = rrfK;
       if (args.min_level !== undefined) options.minLevel = args.min_level as MemoryNodeLevel;
       if (args.max_level !== undefined) options.maxLevel = args.max_level as MemoryNodeLevel;
       if (args.min_usefulness !== undefined) options.minUsefulness = args.min_usefulness;
@@ -119,6 +131,7 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
       if (args.type_filter !== undefined) options.typeFilter = args.type_filter as MemoryNodeType;
       else if (args.type !== undefined) options.typeFilter = args.type as MemoryNodeType;
       if (args.tagsFilter !== undefined) options.tagsFilter = args.tagsFilter;
+      if (args.scope !== undefined) options.scope = args.scope;
       if (args.temporal_hops !== undefined && args.temporal_hops > 0) options.temporalHops = args.temporal_hops;
 
       let results = await searchNodes(store, generateEmbedding, args.query, {
@@ -210,6 +223,9 @@ export function MemorySearch(store: MemoryStore, defaultRerankMode?: "keyword" |
           const content = n.summary || n.content.slice(0, 300);
           return `### [L${n.level}]${catTag}${domainTag} ${label} - ${matchPct}% match${parentInfo}${linkInfo}\n${content}${content.length >= 300 ? "..." : ""}`;
         }),
+        // Machine-readable candidate index: lets auto-retrieve hydrate nodes by id in one
+        // batch instead of regex-parsing labels + N label lookups. Invisible-ish HTML comment.
+        `<!--memory-search-index:${JSON.stringify(nodes.map(n => ({ id: n.id, label: n.label ?? n.id.slice(0, 8) })))}-->`,
         "",
         "Use memory(mode=\"drilldown\", label=\"...\") to see full content of any node.",
         "Use memory(mode=\"temporal_edges\", node_id=\"...\") to explore conversation flow.",

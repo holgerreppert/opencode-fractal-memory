@@ -54,11 +54,11 @@ describe("rankCandidates RRF fusion", () => {
     expect(gap1).toBeGreaterThan(gap100);
   });
 
-  test("rrfK ≤ 0 is clamped to k=1", () => {
+  test("rrfK = 0 opts out to the linear model", () => {
     const candidates: RankCandidate[] = [mk(0.9, undefined, "a"), mk(0.1, undefined, "b")];
-    const clamped = rankCandidates(candidates, { rrfK: 0, recencyRole: "off" });
-    const k1 = rankCandidates(candidates, { rrfK: 1, recencyRole: "off" });
-    expect(clamped.map(r => r.importance)).toEqual(k1.map(r => r.importance));
+    const opted = rankCandidates(candidates, { rrfK: 0, recencyRole: "off" });
+    const linear = rankCandidates(candidates, { recencyRole: "off" });
+    expect(opted.map(r => r.importance)).toEqual(linear.map(r => r.importance));
   });
 });
 

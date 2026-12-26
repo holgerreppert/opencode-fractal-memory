@@ -84,8 +84,10 @@ export async function rerankDocuments(
       return await rerankCrossEncoder(query, candidates, { topK, source: opts.source });
     } catch (err) {
       memLog("error", "ollama", "Cross-encoder rerank error:", { error: err instanceof Error ? err.message : err });
-      const fallback = candidates.slice(0, topK).map(d => ({ id: d.id, score: 0 }));
-      return { results: fallback, allScores: fallback };
+      // Fail-closed: score 0, original order — allScores keeps EVERY candidate (callers
+      // rank via allScores; truncating to topK dropped the tail into a score-0 tie).
+      const fallback = candidates.map(d => ({ id: d.id, score: 0 }));
+      return { results: fallback.slice(0, topK), allScores: fallback };
     }
   }
 
@@ -116,20 +118,23 @@ Response (EXACTLY ${candidates.length} scores as JSON array):`;
     const jsonMatch = response.match(/\[.*?\]/s);
     if (!jsonMatch) {
       memLog("error", "ollama", "[ollama] No JSON array found in response:", { response: response.slice(0, 200) });
-      const fallback = candidates.slice(0, topK).map(d => ({ id: d.id, score: 1 }));
-      return { results: fallback, allScores: fallback };
+      // Fail-closed: score 0 in original order (matches cross-encoder error path) —
+      // score 1 made every candidate pass the gate at 100% (delta=0 → refinement storm).
+      const fallback = candidates.map(d => ({ id: d.id, score: 0 }));
+      return { results: fallback.slice(0, topK), allScores: fallback };
     }
 
     const scores = JSON.parse(jsonMatch[0]) as number[];
     if (!Array.isArray(scores) || scores.length === 0) {
       memLog("error", "ollama", "[ollama] No valid scores in response:", { response: response.slice(0, 100) });
-      const fallback = candidates.slice(0, topK).map(d => ({ id: d.id, score: 1 }));
-      return { results: fallback, allScores: fallback };
+      const fallback = candidates.map(d => ({ id: d.id, score: 0 }));
+      return { results: fallback.slice(0, topK), allScores: fallback };
     }
 
+    // Missing scores are unjudged — score 0 (was 1: padded candidates auto-passed the gate).
     const normalizedScores = [...scores];
     while (normalizedScores.length < candidates.length) {
-      normalizedScores.push(1);
+      normalizedScores.push(0);
     }
     const finalScores = normalizedScores.slice(0, candidates.length);
 
@@ -143,7 +148,8 @@ Response (EXACTLY ${candidates.length} scores as JSON array):`;
     return { results: results.slice(0, topK), allScores: sortedAllScores };
   } catch (err) {
     memLog("error", "ollama", "Ollama rerank error:", { error: err instanceof Error ? err.message : err });
-    const fallback = candidates.slice(0, topK).map(d => ({ id: d.id, score: 1 }));
-    return { results: fallback, allScores: fallback };
+    // Fail-closed (same as parse-failure paths): never inflate scores on Ollama hiccups.
+    const fallback = candidates.map(d => ({ id: d.id, score: 0 }));
+    return { results: fallback.slice(0, topK), allScores: fallback };
   }
 }

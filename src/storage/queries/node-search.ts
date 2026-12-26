@@ -21,8 +21,14 @@ function applyFilters(baseWhere: string, params: (string | number)[], filter?: S
   if (filter?.maxLevel != null) { w += " AND n.level <= ?"; p.push(filter.maxLevel); }
   if (filter?.tagsFilter && filter.tagsFilter.length > 0) {
     for (const tag of filter.tagsFilter) {
-      w += " AND n.tags LIKE ?";
-      p.push(`%${tag}%`);
+      // Exact JSON-array membership, NOT substring LIKE — filter "memory"
+      // must not match tag "memory-tool" (the old LIKE %tag% false-positive).
+      // json_valid guards malformed legacy text; NULL/invalid tags fail the
+      // filter (matches the JS intersection path in storage/search.ts).
+      // CASE guarantees json_each only evaluates on valid JSON. BINARY
+      // collation = case-sensitive, same as nodeTags.includes() above.
+      w += " AND CASE WHEN json_valid(n.tags) THEN EXISTS (SELECT 1 FROM json_each(n.tags) WHERE value = ?) ELSE 0 END";
+      p.push(tag);
     }
   }
   return { where: w, params: p };

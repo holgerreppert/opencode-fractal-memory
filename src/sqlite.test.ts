@@ -248,6 +248,42 @@ describe("sqlite store", () => {
     expect(updated.content).toBe("Updated");
   });
 
+  test("updateNode fills keywords only when missing (never clobbers curated)", async () => {
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+    await store.ensureSeed();
+
+    // Curated keywords present → a content-only update must preserve them.
+    const withKeywords = await store.createNode({
+      scope: "project",
+      content: "Curated node",
+      keywords: "alpha,beta",
+      level: 0,
+      parentIds: null,
+      embedding: null,
+    });
+    await store.updateNode(withKeywords.id, { content: "Curated node, rewritten" });
+    expect((await store.getNode(withKeywords.id)).keywords).toBe("alpha,beta");
+
+    // No keywords on the row → content-only update fills them in.
+    const withoutKeywords = await store.createNode({
+      scope: "project",
+      content: "Bare node",
+      level: 0,
+      parentIds: null,
+      embedding: null,
+    });
+    const before = (await store.getNode(withoutKeywords.id)).keywords;
+    await store.updateNode(withoutKeywords.id, { content: "Bare node, rewritten" });
+    const after = (await store.getNode(withoutKeywords.id)).keywords;
+    if (before == null || before.trim() === "") {
+      expect(after).toBeTruthy();
+    } else {
+      // Store pre-generated keywords at create time — then they must survive too.
+      expect(after).toBe(before);
+    }
+  });
+
   test("listNodes filters by level", async () => {
     const { dir, globalDbPath } = await mkTmpDir();
     const store = createMemoryStore(dir, globalDbPath);
@@ -393,6 +429,63 @@ describe("sqlite store", () => {
     expect(result.node.id).toBe(parent.id);
     expect(result.depth).toBeGreaterThanOrEqual(1);
     expect(result.path.some(n => n.id === leaf.id)).toBe(true);
+  });
+
+  test("retrieveFractal walks parentIds stored as labels (hub drilldown gap)", async () => {
+    // Regression: hub docs tell agents to pass "arch:*,fact:*" LABELS in
+    // parent_ids, but the walker resolved via getNode(id) only — a label
+    // parent threw and the chain stopped at depth 0, so every label-parented
+    // node showed no ancestry on the hub's root→leaf drilldown path.
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+
+    const grandparent = await store.createNode({
+      scope: "project",
+      label: "arch:test-grandparent",
+      content: "Grandparent",
+      level: 0,
+      parentIds: null,
+      embedding: null,
+    });
+    const parent = await store.createNode({
+      scope: "project",
+      label: "arch:test-parent",
+      content: "Parent",
+      level: 0,
+      parentIds: ["arch:test-grandparent"], // label form
+      embedding: null,
+    });
+    const child = await store.createNode({
+      scope: "project",
+      label: "lesson:test-child",
+      content: "Child",
+      level: 0,
+      parentIds: ["arch:test-parent"], // label form
+      embedding: null,
+    });
+
+    const result = await store.retrieveFractal(child.id, 10);
+
+    expect(result.depth).toBe(2);
+    expect(result.path.map(n => n.id)).toEqual([child.id, parent.id, grandparent.id]);
+  });
+
+  test("retrieveFractal fails open on an unresolvable parent (label or id)", async () => {
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+
+    const orphan = await store.createNode({
+      scope: "project",
+      content: "Orphan",
+      level: 0,
+      parentIds: ["ghost:does-not-exist"],
+      embedding: null,
+    });
+
+    const result = await store.retrieveFractal(orphan.id, 10);
+
+    expect(result.depth).toBe(0);
+    expect(result.path.map(n => n.id)).toEqual([orphan.id]);
   });
 
   test("detectTopicBoundaries groups related nodes", async () => {
@@ -886,6 +979,19 @@ describe("sqlite store", () => {
     expect(ourMetric!.injectedTokens).toBe(1000);
     expect(ourMetric!.injectionMode).toBe("semantic");
     expect(ourMetric!.toolCalls).toBe(0);
+    expect(ourMetric!.stageTimings).toBeNull();
+
+    // Per-stage latency JSON roundtrips (migration v41 stage_timings column)
+    const timedId = `${sessionId}-timed`;
+    await store.logInjectionMetrics(timedId, {
+      injectedNodeCount: 2,
+      injectedTokens: 100,
+      injectionMode: "messages_transform",
+      stageTimings: { search: 12.4, judge: 3.1, rerank: 45.6, total: 61.2 },
+    });
+    const timed = (await store.getInjectionMetrics(200)).find(m => m.sessionId === timedId);
+    expect(timed).toBeDefined();
+    expect(timed!.stageTimings).toEqual({ search: 12.4, judge: 3.1, rerank: 45.6, total: 61.2 });
   });
 
   test("recordMemoryToolCall tracks tool usage", async () => {

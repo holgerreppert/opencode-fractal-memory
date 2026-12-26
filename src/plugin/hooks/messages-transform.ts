@@ -4,6 +4,7 @@ import type { MemoryNode as StoredMemoryNode } from "../../storage/types";
 import { getPressurePhase } from "../../application/adaptive-pressure";
 import { injectionMarker, recordInjection } from "../../application/injection-visibility";
 import { getActiveRerankMode } from "../../application/dream-rsi";
+import { isSubstantiveQuery } from "../../application/auto-retrieve/messages";
 import { wasDownvotedThisSession } from "../../application/rate-dedup";
 import { rerank } from "../../application/ranking/rerank";
 import { memLog } from "../../logging";
@@ -203,6 +204,9 @@ export function createMessagesTransformHandler(
   // injected exactly once per session, then makes room for the next-best
   // candidates on later turns.
   const injectedPerSession = new Map<string, Set<string>>();
+  // Last memory-context injection per session — enforces the documented
+  // autoRetrieve.injectionCooldownMs rate limit (0 = disabled).
+  const lastInjectionAt = new Map<string, number>();
   const pendingJudge = new Map<string, Map<string, PendingInjection>>();
   const turnBySession = new Map<string, number>();
   // OpenCode re-fires chat.messages.transform on every tool-loop LLM request
@@ -210,9 +214,12 @@ export function createMessagesTransformHandler(
   // each) doesn't re-run several times per second for an unchanged query.
   const DRILLDOWN_TTL_MS = 30_000;
   const drilldownCache = new Map<string, { at: number; results: QueryResult[] }>();
+  // Per-stage latency (ms, one decimal) → injection_metrics.stage_timings.
+  const ms = (t: number) => Math.round((performance.now() - t) * 10) / 10;
 
   return {
     "messages": async (event: MessagesEvent) => {
+      const tHook = performance.now();
       const out = event as unknown as {
         messages: Array<{ role?: string; parts: Array<{ type?: string; text?: string }> }>;
       };
@@ -224,10 +231,19 @@ export function createMessagesTransformHandler(
 
       const userText = lastUserMsg.parts?.filter(p => p.type === "text").map(p => p.text).join(" ") ?? "";
       if (!userText || userText.length < 10) return;
+      // Injection-quality (decision 2026-12-24, "A"): content-free user turns
+      // (acks/thanks/meta-continue padded past the length guard) carry no
+      // retrieval signal — skip search + injection for this turn.
+      if (!isSubstantiveQuery(userText)) return;
 
       const sessionId = currentSessionId?.value || "default";
       try {
-        const cacheKey = `${sessionId} ${userText}`;
+        // Cache key = normalized raw text (trim + lowercase + whitespace
+        // collapse): OpenCode re-fires this hook on every tool-loop LLM
+        // request with a near-identical last-user text, and trivial case/
+        // spacing differences used to miss the cache and re-pay the full
+        // drilldown search (RAG efficiency review #6).
+        const cacheKey = `${sessionId} ${userText.trim().toLowerCase().replace(/\s+/g, " ")}`;
         const now = Date.now();
         let cached = drilldownCache.get(cacheKey);
         if (cached && now - cached.at > DRILLDOWN_TTL_MS) {
@@ -238,13 +254,19 @@ export function createMessagesTransformHandler(
           const oldest = drilldownCache.keys().next().value;
           if (oldest !== undefined) drilldownCache.delete(oldest);
         }
-        let results: QueryResult[];
-        if (cached) {
-          results = cached.results;
-        } else {
-          results = (await store.drilldownQuery(userText, 5, store.projectName)) as QueryResult[];
-          drilldownCache.set(cacheKey, { at: now, results });
-        }
+        // Start the drilldown search NOW and run dedup-hydration + prior-
+        // injection judging while it executes — neither reads the search
+        // results (efficiency #5: search ~600ms and hydrate ~256ms used to
+        // run strictly serial). No `await` happens between creating searchP
+        // and awaiting it below, so its rejection handler attaches in the
+        // same synchronous stretch (no unhandled-rejection window).
+        const tSearch = performance.now();
+        const searchP = (async (): Promise<QueryResult[]> => {
+          if (cached) return cached.results;
+          const freshResults = (await store.drilldownQuery(userText, 5, store.projectName)) as QueryResult[];
+          drilldownCache.set(cacheKey, { at: now, results: freshResults });
+          return freshResults;
+        })();
 
         const apConfig = config.adaptivePressure;
         const phase = apConfig?.enabled ? getPressurePhase(apConfig) : "normal";
@@ -259,28 +281,69 @@ export function createMessagesTransformHandler(
         const minImp = phase === "critical" ? 0.8 : phase === "aggressive" ? Math.max(0.6, baseMinImp) : baseMinImp;
 
         let seen = injectedPerSession.get(sessionId);
+        let hydrateMs: number | undefined;
+        let hydrateP: Promise<void> = Promise.resolve();
         if (!seen) {
-          seen = new Set<string>();
-          injectedPerSession.set(sessionId, seen);
+          const fresh = new Set<string>();
+          seen = fresh;
+          injectedPerSession.set(sessionId, fresh);
           if (injectedPerSession.size > 32) {
-            injectedPerSession.delete(injectedPerSession.keys().next().value as string);
+            const evicted = injectedPerSession.keys().next().value as string;
+            injectedPerSession.delete(evicted);
+            lastInjectionAt.delete(evicted);
           }
+          // Restart-proof dedup: the in-memory ledger alone let the same node
+          // be injected 50×+ in one long-lived session (in-memory resets on
+          // every plugin/OpenCode restart — injection_metrics forensics on
+          // ses_df26a7…: top node 51× across days). Seed from persisted
+          // post-rerank ids so "once per session" survives restarts.
+          // Fail-open: any error → in-memory-only dedup (also covers test
+          // stores that don't implement the API).
+          hydrateP = (async () => {
+            try {
+              const tHydrate = performance.now();
+              const prior = await store.getInjectionNodeIds(sessionId, 200);
+              hydrateMs = ms(tHydrate);
+              for (const id of prior) fresh.add(id);
+              if (prior.length > 0) {
+                memLog("debug", "messages-transform", "Hydrated injection dedup from history", { sessionId, count: prior.length });
+              }
+            } catch {
+              // fail-open: dedup degrades to in-memory only
+            }
+          })();
         }
         let pending = pendingJudge.get(sessionId);
         if (!pending) {
           pending = new Map<string, PendingInjection>();
           pendingJudge.set(sessionId, pending);
         }
+        const pendingMap = pending;
         const turn = (turnBySession.get(sessionId) ?? 0) + 1;
         turnBySession.set(sessionId, turn);
 
         // Judge prior injections by observed use before retrieving new ones.
         // Judging consumes the pending entry but never touches the dedup set.
-        try {
-          await judgePriorInjections(store, pending, turn, out.messages, sessionId);
-        } catch {
-          // judging must never break injection
-        }
+        // Runs concurrently with the drilldown search (efficiency #5) — it
+        // only reads messages + the pending map, never the search results.
+        let judgeMs = 0;
+        const judgeP = (async () => {
+          const tJudge = performance.now();
+          try {
+            await judgePriorInjections(store, pendingMap, turn, out.messages, sessionId);
+          } catch {
+            // judging must never break injection
+          }
+          judgeMs = ms(tJudge);
+        })();
+
+        // Settle the three concurrent tasks here: searchP's rejection handler
+        // was attached without an intervening `await` (see above), hydrateP
+        // and judgeP never reject (internal fail-open catches).
+        const results = await searchP;
+        const searchMs = ms(tSearch);
+        await hydrateP;
+        await judgeP;
 
         // Reference-type nodes (default: research) are browsed, not injected:
         // they match keywords (e.g. anything about "memory") while missing
@@ -290,12 +353,14 @@ export function createMessagesTransformHandler(
         const preGateCount = filtered.length;
         // Bug 4 (2026-12-17 report): usefulness must actually gate injection.
         // A node downvoted 15+ times (usefulness → 0) kept getting re-injected
-        // because only importance was gated. Floor: usefulness <= 0 is never
-        // injected (null/undefined = never rated → allowed).
+        // because only importance was gated. Floor raised 2026-12-24
+        // (injection-quality decision A): the old >0 floor let 0.03-class
+        // nodes through (14,099-row audit) — now usefulness < 0.5 never
+        // injects (null/undefined = never rated → allowed at 1).
         const beforeUsefulness = filtered.length;
-        filtered = filtered.filter(r => (r.node?.usefulnessScore ?? 1) > 0);
+        filtered = filtered.filter(r => (r.node?.usefulnessScore ?? 1) >= 0.5);
         if (beforeUsefulness - filtered.length > 0) {
-          memLog("debug", "messages-transform", `Usefulness floor: skipped ${beforeUsefulness - filtered.length} node(s) with usefulness <= 0`);
+          memLog("debug", "messages-transform", `Usefulness floor: skipped ${beforeUsefulness - filtered.length} node(s) with usefulness < 0.5`);
         }
         filtered = filtered.filter(r => (r.node?.importance ?? 0) >= minImp);
         if (preGateCount - filtered.length > 0) {
@@ -303,6 +368,19 @@ export function createMessagesTransformHandler(
         }
 
         if (filtered.length === 0) return;
+
+        // Rate limit (autoRetrieve.injectionCooldownMs, default 30s): at most
+        // one memory-context injection per window per session. Judging above
+        // already ran; only new injection is deferred. Zod defaults the value
+        // to 30000; 0 disables the limit.
+        const cooldownMs = arConfig.injectionCooldownMs ?? 30000;
+        if (cooldownMs > 0) {
+          const lastAt = lastInjectionAt.get(sessionId);
+          if (lastAt !== undefined && Date.now() - lastAt < cooldownMs) {
+            memLog("debug", "messages-transform", "Injection cooldown active, deferring", { sessionId, cooldownMs });
+            return;
+          }
+        }
 
         // Learned strategy application (Dream-RSI loop closure): when replay
         // has crowned a rerank strategy, reorder the drilldown candidates by
@@ -312,6 +390,7 @@ export function createMessagesTransformHandler(
         // Failure falls back to drilldown order — injection never breaks.
         let injectedNodes = filtered.slice(0, 3);
         let appliedStrategy = "drilldown";
+        let rerankMs: number | undefined;
         // Exploration quota (Dream-RSI rule 3): a share of injections skips
         // the learned mode so the window keeps getting drilldown-produced
         // rows — without counterfactual data the incumbent's neutral self
@@ -323,6 +402,7 @@ export function createMessagesTransformHandler(
         if (exploring) {
           memLog("debug", "messages-transform", `exploration quota hit (rate=${explorationRate}): keeping drilldown order for counterfactual row`);
         } else if (config.dreamRsi?.applyToInjection !== false) {
+          const tRerank = performance.now();
           try {
             const learnedMode = await getActiveRerankMode(store);
             if (learnedMode !== undefined && filtered.length > 1) {
@@ -350,6 +430,7 @@ export function createMessagesTransformHandler(
           } catch (err) {
             memLog("debug", "messages-transform", `learned rerank unavailable, keeping drilldown order: ${String(err)}`);
           }
+          rerankMs = ms(tRerank);
         }
 
         // Bug 4: the invite never suggests entries already downvoted this
@@ -367,6 +448,7 @@ export function createMessagesTransformHandler(
             pending.set(r.node.id, { label: r.node.label ?? r.node.id, turn });
           }
         }
+        lastInjectionAt.set(sessionId, Date.now());
         const marker = injectionMarker(config, "memory-context", `${injectedNodes.length} node(s), phase=${phase}`) + "\n";
         const body = `${marker}[Relevant context from memory]\n${memoryBlock}`;
         recordInjection(config, "memory-context", `${injectedNodes.length} node(s): ${injectedNodes.map(r => r.node?.label ?? r.node?.id).join(", ")} (phase=${phase})`);
@@ -404,6 +486,15 @@ export function createMessagesTransformHandler(
           // messages_transform row scored exactly 0.2 (overlap forced to 0).
           postRerankIds,
           rerankStrategy: appliedStrategy,
+          // Per-stage latency (ms) — feed the efficiency-review "measure first"
+          // rule; search includes the drilldown cache lookup.
+          stageTimings: {
+            search: searchMs,
+            ...(hydrateMs !== undefined ? { hydrate: hydrateMs } : {}),
+            judge: judgeMs,
+            ...(rerankMs !== undefined ? { rerank: rerankMs } : {}),
+            total: ms(tHook),
+          },
         }).catch((err: unknown) => memLog("warn", "messages-transform", `injection metric error: ${String(err)}`));
 
         memLog("debug", "messages-transform", "Injected structured memory context", {

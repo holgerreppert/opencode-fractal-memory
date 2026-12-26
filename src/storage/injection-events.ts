@@ -15,6 +15,7 @@ export async function insertInjectionMetrics(
     rerankScores?: number[];
     rerankStrategy?: string;
     rerankDurationMs?: number;
+    stageTimings?: Record<string, number>;
     injectedNodeTypes?: Record<string, number>;
     activeTypeBoosts?: Record<string, number>;
     injectedContent?: Array<{ label: string; type: string; snippet: string }>;
@@ -27,9 +28,9 @@ export async function insertInjectionMetrics(
     db.run(
       `INSERT INTO injection_metrics 
        (id, session_id, timestamp, injected_node_count, injected_tokens, injection_mode, query_text, tool_calls, memory_tools_used, referenced_nodes,
-        pre_rerank_ids, post_rerank_ids, rerank_scores, rerank_strategy, rerank_duration_ms, injected_node_types, active_type_boosts, injected_content)
+        pre_rerank_ids, post_rerank_ids, rerank_scores, rerank_strategy, rerank_duration_ms, stage_timings, injected_node_types, active_type_boosts, injected_content)
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, '[]', '[]',
-        ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id, sessionId, timestamp, data.injectedNodeCount, data.injectedTokens, data.injectionMode, data.queryText ?? null,
         data.preRerankIds ? JSON.stringify(data.preRerankIds) : null,
@@ -37,6 +38,7 @@ export async function insertInjectionMetrics(
         data.rerankScores ? JSON.stringify(data.rerankScores) : null,
         data.rerankStrategy ?? null,
         data.rerankDurationMs ?? null,
+        data.stageTimings ? JSON.stringify(data.stageTimings) : null,
         data.injectedNodeTypes ? JSON.stringify(data.injectedNodeTypes) : null,
         data.activeTypeBoosts ? JSON.stringify(data.activeTypeBoosts) : null,
         data.injectedContent ? JSON.stringify(data.injectedContent) : null,
@@ -157,6 +159,7 @@ export interface InjectionQualityRow {
   rerankScores: number[] | null;
   rerankStrategy: string | null;
   rerankDurationMs: number | null;
+  stageTimings: Record<string, number> | null;
   injectedNodeTypes: Record<string, number> | null;
   activeTypeBoosts: Record<string, number> | null;
   injectedContent: Array<{ label: string; type: string; snippet: string }> | null;
@@ -176,7 +179,7 @@ export function queryInjectionMetrics(
             query_text, tool_calls, effectiveness_score,
             injection_upvotes, injection_downvotes, task_outcome,
             pre_rerank_ids, post_rerank_ids, rerank_scores,
-            rerank_strategy, rerank_duration_ms, injected_node_types, active_type_boosts,
+            rerank_strategy, rerank_duration_ms, stage_timings, injected_node_types, active_type_boosts,
             injected_content
      FROM injection_metrics 
      ORDER BY timestamp DESC 
@@ -198,6 +201,7 @@ export function queryInjectionMetrics(
     rerank_scores: string | null;
     rerank_strategy: string | null;
     rerank_duration_ms: number | null;
+    stage_timings: string | null;
     injected_node_types: string | null;
     active_type_boosts: string | null;
     injected_content: string | null;
@@ -220,6 +224,7 @@ export function queryInjectionMetrics(
       rerankScores: parseJson<number[]>(row.rerank_scores),
       rerankStrategy: row.rerank_strategy,
       rerankDurationMs: row.rerank_duration_ms,
+      stageTimings: parseJson<Record<string, number>>(row.stage_timings),
       injectedNodeTypes: parseJson<Record<string, number>>(row.injected_node_types),
       activeTypeBoosts: parseJson<Record<string, number>>(row.active_type_boosts),
       injectedContent: parseJson<Array<{ label: string; type: string; snippet: string }>>(row.injected_content),
@@ -385,10 +390,20 @@ export function countIntentLines(db: Database, sessionId: string): number {
   }
 }
 
-export function hasIntentForMessage(db: Database, messageId: string): boolean {
+export function hasIntentForMessage(
+  db: Database,
+  messageId: string,
+  rawText?: string | undefined,
+): boolean {
   try {
+    if (rawText !== undefined) {
+      const row = db.query(
+        "SELECT 1 AS one FROM intent_lines WHERE message_id = ? AND raw_text = ? LIMIT 1",
+      ).get(messageId, rawText) as { one: number } | null;
+      return row !== null;
+    }
     const row = db.query(
-      "SELECT 1 AS one FROM intent_lines WHERE message_id = ? LIMIT 1"
+      "SELECT 1 AS one FROM intent_lines WHERE message_id = ? LIMIT 1",
     ).get(messageId) as { one: number } | null;
     return row !== null;
   } catch {

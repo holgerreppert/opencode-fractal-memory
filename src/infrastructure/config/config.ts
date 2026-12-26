@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { z } from "zod";
 import { memLog } from "../../logging";
+import { DEFAULT_RRF_K } from "../../application/ranking/pipeline";
 
 export interface MemConfig {
   maxInjectionTokens: number;
@@ -67,6 +68,7 @@ export interface MemConfig {
   autoRetrieve?: {
     enabled: boolean;
     candidateCount: number;
+    kRerank: number;
     maxInjectNodes: number;
     maxInjectPlaybooks: number;
     minQueryLength: number;
@@ -209,6 +211,14 @@ export interface MemConfig {
     markers: boolean;
     digest: boolean;
   } | undefined;
+  /** Subagent injection gate (2026-12-21): false (default) = no context
+   * injections (seed rules, auto-retrieve, digest lines, …) in subagent
+   * sessions; true = gate off, subagents get injections like any session. */
+  subagentInjections: boolean;
+  /** Agent names exempt from the subagent gate (both context injections and
+   * tool strip) — for trusted worker subagents such as `qwen-memory` that
+   * need the plugin's own tools (memory, project_hub) to do their job. */
+  subagentExemptAgents: string[];
   ranking?: {
     featureWeights: {
       semantic: number;
@@ -231,6 +241,10 @@ export interface MemConfig {
       role: "tiebreak" | "off";
       halfLifeHours: number;
     };
+    /** RRF fusion k (>0 = reciprocal-rank fusion; 0 = linear opt-out).
+     * Default 60 (RRF won the 2026-12-26 A/B) — see DEFAULT_RRF_K.
+     * Required in the ranking block: the schema defaults it. */
+    rrfK: number;
   } | undefined;
   contextCompression?: {
     enabled: boolean;
@@ -266,6 +280,7 @@ export interface MemConfig {
 const AutoRetrieveSchema = z.object({
   enabled: z.boolean().default(false),
   candidateCount: z.number().positive().int().default(30),
+  kRerank: z.number().positive().int().default(20),
   maxInjectNodes: z.number().positive().int().default(5),
   maxInjectPlaybooks: z.number().positive().int().default(3),
   minQueryLength: z.number().int().default(10),
@@ -463,6 +478,7 @@ const DEFAULT_CONFIG: MemConfig = {
   autoRetrieve: {
     enabled: false,
     candidateCount: 30,
+    kRerank: 20,
     maxInjectNodes: 5,
     maxInjectPlaybooks: 3,
     minQueryLength: 10,
@@ -639,6 +655,8 @@ const DEFAULT_CONFIG: MemConfig = {
     markers: true,
     digest: true,
   },
+  subagentInjections: false,
+  subagentExemptAgents: [],
   ranking: {
     featureWeights: {
       semantic: 0.45,
@@ -661,6 +679,7 @@ const DEFAULT_CONFIG: MemConfig = {
       role: "tiebreak",
       halfLifeHours: 24,
     },
+    rrfK: DEFAULT_RRF_K,
   },
   contextCompression: {
     enabled: true,
@@ -743,6 +762,11 @@ const RankingSchema = z.object({
     role: z.enum(["tiebreak", "off"]).default("tiebreak"),
     halfLifeHours: z.number().positive().default(24),
   }).default({ role: "tiebreak", halfLifeHours: 24 }),
+  /** RRF fusion k (RRF-vs-weighted A/B): when > 0, candidates are fused by
+   * reciprocal rank of semantic + BM25 (rankByRRF) instead of the
+   * feature-weighted linear model. Default 60 — RRF won the 2026-12-26 A/B
+   * (every metric, both benchmark suites); 0 = explicit linear opt-out. */
+  rrfK: z.number().int().min(0).max(1000).default(DEFAULT_RRF_K),
 });
 
 const SmallModelSchema = z.record(z.string(), z.string()).default({});
@@ -786,7 +810,7 @@ export const DreamRsiSchema = z.object({
   holdoutSplit: z.boolean().default(true),
 });
 
-const MemConfigSchema = z.object({
+export const MemConfigSchema = z.object({
   maxInjectionTokens: z.number().positive().int().default(8000),
   coreInjectionTokens: z.number().positive().int().default(2000),
   cacheSize: z.number().positive().int().default(8),
@@ -822,6 +846,8 @@ const MemConfigSchema = z.object({
   errorPruning: ErrorPruningSchema.optional(),
   autoInjection: AutoInjectionSchema.optional(),
   injectionVisibility: InjectionVisibilitySchema.optional(),
+  subagentInjections: z.boolean().default(false),
+  subagentExemptAgents: z.array(z.string()).default([]),
   ranking: RankingSchema.optional(),
   contextCompression: ContextCompressionSchema.optional(),
   dreamRsi: DreamRsiSchema.optional(),

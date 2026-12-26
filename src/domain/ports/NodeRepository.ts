@@ -12,6 +12,10 @@ export interface NodeRepository {
   getNode(id: string): Promise<MemoryNode>;
   getNodeByPrefix(prefix: string): Promise<MemoryNode | null>;
   getNodeByLabel(scope: MemoryScope, label: string, includeExpired?: boolean): Promise<MemoryNode>;
+  /** Batch getNode — queries each DB once (2 queries total, was N+1). Order not significant (dedupe by id). */
+  getNodesByIds(ids: string[]): Promise<MemoryNode[]>;
+  /** Batch getNodeByLabel across scopes — global preferred, then project; expiry-filtered, invalid labels skipped (caller falls back to a synthetic candidate). Input order, missing labels omitted. */
+  getNodesByLabels(labels: string[]): Promise<MemoryNode[]>;
   createNode(node: CreateNodeInput): Promise<MemoryNode>;
   updateNode(id: string, updates: { [K in keyof Pick<MemoryNode, "content" | "summary" | "level" | "parentIds" | "importance" | "type" | "category" | "supertype" | "tags" | "source" | "metadata" | "embedding" | "embeddingSegments" | "sticky" | "ttlDays" | "confidence" | "verificationCount" | "usefulnessScore" | "timesHelpful">]?: MemoryNode[K] | undefined }): Promise<void>;
   deleteNode(id: string): Promise<void>;

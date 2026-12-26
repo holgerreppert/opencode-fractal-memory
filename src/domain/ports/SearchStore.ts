@@ -31,6 +31,13 @@ export interface TextSearchOptions extends SearchFilter {
 export interface HybridSearchOptions extends SearchFilter {
   limit?: number | undefined;
   projectName?: string | undefined;
+  /**
+   * Explicit DB scope for the hybrid path: "global"/"project" narrows to one
+   * DB, "all" searches both. Omitted → derived from projectName (legacy
+   * default: project when set, else global) — callers that never passed scope
+   * keep byte-identical behavior.
+   */
+  scope?: MemoryScope | "all" | undefined;
   levelWeights?: Partial<Record<MemoryNodeLevel, number>> | undefined;
   queryText?: string | undefined;
   minUsefulness?: number | undefined;

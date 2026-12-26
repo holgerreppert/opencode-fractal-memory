@@ -101,4 +101,22 @@ describe("searchNodes facade", () => {
     expect(opts["categoryFilter"]).toBe("semantic");
     expect(opts["tagsFilter"]).toEqual(["a"]);
   });
+
+  test("forwards an explicit scope to the hybrid searchByEmbedding options", async () => {
+    let capturedOpts: unknown;
+    const store = makeStore({
+      searchByEmbedding: async (_q: number[], _l: number, opts: unknown) => { capturedOpts = opts; return [{ node: node("e1"), score: 0.8 }]; },
+    }).store;
+    await searchNodes(store, async () => EMB, "query", { mode: "hybrid", scope: "all" });
+    expect((capturedOpts as Record<string, unknown>)["scope"]).toBe("all");
+  });
+
+  test("does not force a scope when the caller omits one (legacy fallback stays pinned)", async () => {
+    let capturedOpts: unknown;
+    const store = makeStore({
+      searchByEmbedding: async (_q: number[], _l: number, opts: unknown) => { capturedOpts = opts; return [{ node: node("e1"), score: 0.8 }]; },
+    }).store;
+    await searchNodes(store, async () => EMB, "query", { mode: "hybrid" });
+    expect("scope" in (capturedOpts as Record<string, unknown>)).toBe(false);
+  });
 });
