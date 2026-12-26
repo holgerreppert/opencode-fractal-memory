@@ -181,6 +181,7 @@ bun run test:coverage     # coverage run
 | `feat:intent-capture-multi-line-2026-12-25` | implementation | Multi-line `intent:` capture: `extractIntentLines`, dedupe `(message_id, raw_text)`, seed rule one line per message |
 | `feat:auto-retrieve-phase4-2026-12-26` | implementation | Phase 4 ⑥⑧ wide-retrieve union + pre-gate skip rule + kRerank cap (default 20) + 500-char pre-truncation |
 | `decision:intent-weight-parked-2026-12-26` | decision | Intent rank feature weight parked at 0 (2026-12-26) — 0.05 activation regressed the SWE ce gate tie; capture stays intact |
+| `decision:rrf-default-flip-2026-12-26` | decision | RRF k=60 = shipped ranking default (won the RRF-vs-weighted A/B, both suites); `ranking.rrfK` 0 = linear opt-out; SWE gate rebaselined to fraction floors |
 | `feat:ci-eval-workflow-2026-12-26` | implementation | CI eval workflow `.github/workflows/eval.yml` (SWE-ContextBench + LoCoMo via `bun run test:slow`; unblock the eval CI) |
 | `knowledge:management-app-architecture` | knowledge | Management app structure, API, tabs |
 | `implementation-plan` | howto | Graph tool implementation plan |
