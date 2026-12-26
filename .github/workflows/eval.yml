@@ -14,4 +14,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install
       - run: bun run src/ensure-models.ts
+      # scripts/benchmark/data/ is gitignored (nested .gitignore) — seed-locomo
+      # fails without the LoCoMo dataset; SWE-ContextBench data is committed
+      # under tests/dbs/swe-contextbench/ and needs no fetch.
+      - name: Fetch LoCoMo dataset
+        run: |
+          mkdir -p scripts/benchmark/data
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/snap-research/LoCoMo/main/data/locomo10.json -o scripts/benchmark/data/locomo10.json
       - run: bun run test:slow
