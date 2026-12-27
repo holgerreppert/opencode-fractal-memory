@@ -2,23 +2,24 @@
 	import { onMount } from 'svelte';
 	import { Logger } from '$lib/api/logger';
 	import { SceneController } from '$lib/visualize/SceneController';
-import { NodeFilterEngine } from '$lib/visualize/NodeFilterEngine';
-import { hubSubgraph } from '$lib/visualize/hub-utils';
-let { nodes = [], layout = 'hub', onSelect, statusLabel = '' } = $props<{ nodes?: any[]; layout?: string; onSelect?: (n:any)=>void; statusLabel?: string }>();
+	import { hubSubgraph } from '$lib/visualize/hub-utils';
+	let { nodes = [], layout = 'hub', onSelect, onRegionSelect, statusLabel = '' } = $props<{ nodes?: any[]; layout?: string; onSelect?: (n:any)=>void; onRegionSelect?: (r:string)=>void; statusLabel?: string }>();
 	let isFullscreen = $state(false);
 	let canvasEl: HTMLCanvasElement | undefined = $state(undefined);
 	let containerEl: HTMLDivElement | undefined = $state(undefined);
 	let mounted = $state(false);
 	let hoverLabel = $state<string | null>(null);
 	let ctrl: SceneController | undefined;
-	let filter = new NodeFilterEngine();
 	let tipEl: HTMLDivElement | undefined = $state(undefined);
 
+	// single hub-subgraph computation — shared by the rebuild effect and the status badge
+	let sceneData = $derived(layout === 'hub' ? hubSubgraph(nodes) : nodes);
 
 	$effect(() => {
-		void nodes.length; void layout;
+		// reads outside the ctrl guard so the effect keeps its dependencies even
+		// before the controller exists (onMount does the first build)
+		void nodes.length; void layout; const data = sceneData;
 		if (ctrl) {
-			const data = layout === 'hub' ? hubSubgraph(nodes) : nodes;
 			Logger.debug('[visualize] OOP rebuild', nodes.length, layout, layout==='hub' ? `hub-only ${data.length}` : '');
 			ctrl.buildFromData(data, layout);
 		}
@@ -29,10 +30,13 @@ let { nodes = [], layout = 'hub', onSelect, statusLabel = '' } = $props<{ nodes?
 		Logger.debug('[visualize] mount OOP', { nodes: nodes.length });
 		if (!canvasEl) return;
 		ctrl = new SceneController(canvasEl);
-		(window as any).showDetail = (n: any) => onSelect?.(n);
-		if (tipEl) (ctrl as any).tooltipEl = tipEl;
-		const data = layout === 'hub' ? hubSubgraph(nodes) : nodes;
-		ctrl.buildFromData(data, layout);
+		// callbacks instead of window.showDetail / window.filterEngine globals — those
+		// leaked after unmount, and filterEngine was never set by the Svelte app
+		// (brain-lobe clicks silently no-opped)
+		ctrl.onSelect = (n) => onSelect?.(n);
+		ctrl.onRegionSelect = (r) => onRegionSelect?.(r);
+		ctrl.tooltipEl = tipEl ?? null;
+		ctrl.buildFromData(sceneData, layout);
 		let ro: ResizeObserver | null = null;
 		if (containerEl && typeof ResizeObserver !== 'undefined') {
 			ro = new ResizeObserver(() => ctrl?.resize());
@@ -57,8 +61,8 @@ let { nodes = [], layout = 'hub', onSelect, statusLabel = '' } = $props<{ nodes?
 		document.addEventListener('fullscreenchange', onFsChange);
 		return () => document.removeEventListener('fullscreenchange', onFsChange);
 	});
-	// no handleClick — exact parity with app.js: SceneController owns click via _onClick → window.showDetail
-	// (removing the old x→idx fallback that selected random nodes on drag)
+	// clicks are handled inside SceneController → onSelect / onRegionSelect callbacks
+	// (no handleClick — the old x→idx fallback that selected random nodes on drag stays removed)
 </script>
 
 <div bind:this={containerEl} class="card preset-outlined-surface-200 overflow-hidden relative {isFullscreen ? 'border-0 rounded-none' : ''}">
@@ -70,8 +74,8 @@ let { nodes = [], layout = 'hub', onSelect, statusLabel = '' } = $props<{ nodes?
 		<button class="btn btn-sm bg-surface-800/80 backdrop-blur border border-white/10 text-white text-[10px] h-6 px-2" onclick={toggleFullscreen} title="Fullscreen">{isFullscreen ? '✕ Exit fullscreen' : '⛶ Fullscreen'}</button>
 	</div>
 	<div class="absolute bottom-2 left-2 right-2 flex justify-between items-center pointer-events-none gap-2">
-		<span class="badge preset-tonal text-[10px] px-1.5">{layout==='hub' ? hubSubgraph(nodes).length : nodes.length} · {layout}</span>
-		<span class="text-[10px] text-white/60 hidden sm:inline truncate">{statusLabel || (hoverLabel ?? 'Svelte 5 • Skeleton • Three r185')}</span>
+		<span class="badge preset-tonal text-[10px] px-1.5">{sceneData.length} · {layout}</span>
+		<span class="text-[10px] text-white/60 hidden sm:inline truncate">{statusLabel || (hoverLabel ?? 'Svelte 5 • Skeleton • Three r188')}</span>
 	</div>
 </div>
 <div bind:this={tipEl} class="fixed hidden bg-surface-900 text-white text-xs p-2 rounded shadow z-50 pointer-events-none"></div>

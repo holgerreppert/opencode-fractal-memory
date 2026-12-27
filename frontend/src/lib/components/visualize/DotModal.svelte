@@ -9,7 +9,7 @@
 	$effect(() => { if (open && dotContent) { scale = 1; offset = { x: 0, y: 0 }; render(); } });
 	function onPointerDown(e: PointerEvent){ dragging=true; start={x:e.clientX, y:e.clientY, ox: offset.x, oy: offset.y}; (e.currentTarget as Element).setPointerCapture(e.pointerId); }
 	function onPointerMove(e: PointerEvent){ if(!dragging) return; offset={ x: start.ox + (e.clientX-start.x), y: start.oy + (e.clientY-start.y)}; }
-	function onPointerUp(e: PointerEvent){ dragging=false; try{(e.currentTarget as Element).releasePointerCapture(e.pointerId);}catch{} }
+	function onPointerUp(e: PointerEvent){ dragging=false; try{(e.currentTarget as Element).releasePointerCapture(e.pointerId);}catch{ /* already released */ } }
 
 	function fixDotSyntax(src: string): string {
 		let out = src;

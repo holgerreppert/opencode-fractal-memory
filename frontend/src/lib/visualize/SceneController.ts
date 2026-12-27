@@ -2,35 +2,22 @@ import * as THREE from 'three';
 import { Logger } from '$lib/api/logger';
 import { loadBrainRegions } from './glb-loader';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { getBrainRegion } from './regions';
+import { TYPE_SHAPES, TYPE_COLORS, LEVEL_COLORS, CUSTOM_TYPE_COLORS, CUSTOM_TYPE_SHAPES } from './type-maps';
 
-const LEVEL_COLORS: Record<number, number> = { 0: 0x4a9eff, 1: 0x34d399, 2: 0xfb923c, 3: 0xa78bfa, 4: 0xf472b6, 5: 0xfbbf24 };
-const TYPE_SHAPES: Record<string, string> = {
-	fact: 'octahedron', concept: 'octahedron', knowledge: 'octahedron', research: 'octahedron',
-	core: 'dodecahedron', summary: 'octahedron', decision: 'dodecahedron', lesson: 'dodecahedron', review: 'tetrahedron',
-	architecture: 'box', convention: 'box', rule: 'icosahedron', skill: 'icosahedron', plan: 'cylinder', workflow: 'cone',
-	note: 'sphere', task: 'sphere', session: 'sphere', preference: 'sphere', improvement: 'cylinder', howto: 'cylinder',
-	exploration: 'cylinder', 'debug-investigation': 'cylinder', event: 'tetrahedron', episode: 'tetrahedron', bug: 'tetrahedron', fix: 'tetrahedron',
-	playbook: 'torus', playbook_version: 'torus', dot: 'torusKnot', unknown: 'sphere',
-};
-const TYPE_COLORS: Record<string, number> = {
-	fact: 0x34d399, concept: 0x34d399, knowledge: 0x34d399, research: 0x34d399, summary: 0x34d399,
-	core: 0xfbbf24, decision: 0xfb923c, lesson: 0xa78bfa, review: 0xc4b5fd,
-	architecture: 0x4a9eff, convention: 0x4a9eff, rule: 0xf472b6, skill: 0xf472b6, plan: 0x60a5fa, workflow: 0x22d3ee,
-	note: 0x9ca3af, task: 0x9ca3af, session: 0x9ca3af, preference: 0xf472b6, improvement: 0x34d399, howto: 0x34d399,
-	exploration: 0x06b6d4, 'debug-investigation': 0x06b6d4, event: 0xff6b6b, episode: 0xff6b6b, bug: 0xff6b6b, fix: 0x34d399,
-	playbook: 0xff8c00, playbook_version: 0xff8c00, dot: 0x06b6d4,
-};
-const CUSTOM_TYPE_COLORS: Record<string, number> = { 'middle-term': 0xff6b6b };
-const CUSTOM_TYPE_SHAPES: Record<string, string> = { 'middle-term': 'torus' };
+// TYPE_REGION lives in ./regions.ts (shared with the nodes store's brain-lobe filter)
+function disposeMaterial(m: any) {
+	if (!m) return;
+	if (m.map?.dispose) m.map.dispose();
+	if (m.dispose) m.dispose();
+}
+function disposeObjectResources(obj: any) {
+	if (!obj) return;
+	if (obj.geometry?.dispose) obj.geometry.dispose();
+	if (Array.isArray(obj.material)) obj.material.forEach(disposeMaterial);
+	else if (obj.material) disposeMaterial(obj.material);
+}
 
-// EXACT copy from management/public/app.js:688
-const TYPE_REGION: Record<string, string> = {
-	skill: 'prefrontal', playbook: 'prefrontal', rule: 'prefrontal', howto: 'prefrontal', bug: 'prefrontal', fix: 'prefrontal',
-	fact: 'occipital', concept: 'occipital', knowledge: 'occipital', research: 'occipital',
-	lesson: 'temporal', improvement: 'temporal', review: 'temporal', event: 'temporal', session: 'temporal', episode: 'temporal',
-	decision: 'frontal', architecture: 'frontal', convention: 'frontal', preference: 'frontal', plan: 'frontal', task: 'frontal',
-	summary: 'parietal', core: 'parietal',
-};
 const REGION_META: Record<string, { center: THREE.Vector3; label: string; color: number }> = {
 	prefrontal: { center: new THREE.Vector3(-45, 55, -55), label: 'Prefrontal Cortex', color: 0x4a9eff },
 	frontal: { center: new THREE.Vector3(0, 25, -80), label: 'Frontal Lobe', color: 0x38cc80 },
@@ -58,11 +45,6 @@ function computeShellRadii(counts: Record<number, number>) {
 }
 function getNodeSize(n: any) {
 	return Math.max(3, Math.min(3 + (n.importance ?? 0.5) * 2 + Math.min((n.accessCount ?? 0) * 0.4, 8), 24));
-}
-function getNodeShape(n: any) {
-	const c = n.metadata?.customType;
-	if (c === 'middle-term') return 'torus';
-	return (TYPE_SHAPES as any)[n.type] ?? 'sphere';
 }
 function getGeometry(THREE: any, shape: string, size: number) {
 	try {
@@ -192,6 +174,18 @@ export class SceneController {
 	_brainRegionLabels: Record<string, THREE.Sprite> = {};
 	_brainLoaded = false;
 
+	// wiring — set by VisualizeCanvas on mount (replaces the old window.showDetail /
+	// window.filterEngine globals: they leaked after unmount, and filterEngine was
+	// never set by the Svelte app at all, so lobe clicks silently no-opped)
+	tooltipEl: HTMLElement | null = null;
+	onSelect: ((node: any) => void) | null = null;
+	onRegionSelect: ((region: string) => void) | null = null;
+	private _rafId = 0;
+	private _disposed = false;
+	private _handleKeydown = (e: KeyboardEvent) => this.onKeyDown(e);
+	private _handleKeyup = (e: KeyboardEvent) => this.onKeyUp(e);
+	private _handleResize = () => this.resize();
+
 	// drag state — must mirror app.js _isDragging + hoveredNode guard + drag suppression
 	_isDragging = false;
 	_dragMoved = 0;
@@ -288,9 +282,10 @@ export class SceneController {
 		});
 		el.addEventListener('mousemove', (e) => this.onMouseMove(e as MouseEvent));
 		el.addEventListener('click', (e) => this.onClick(e as MouseEvent));
-		window.addEventListener('keydown', (e) => this.onKeyDown(e));
-		window.addEventListener('keyup', (e) => this.onKeyUp(e));
-		window.addEventListener('resize', () => this.resize());
+		// window listeners are removed in dispose(); canvas listeners die with the element
+		window.addEventListener('keydown', this._handleKeydown);
+		window.addEventListener('keyup', this._handleKeyup);
+		window.addEventListener('resize', this._handleResize);
 	}
 
 	onKeyDown(e: KeyboardEvent) {
@@ -328,7 +323,7 @@ export class SceneController {
 		this.raycaster.setFromCamera(this.mouse, this.camera);
 		const meshes = this.nodeObjects.filter((o) => (o as any).isMesh);
 		const hits = this.raycaster.intersectObjects(meshes as any);
-		const tip = (this as any).tooltipEl ?? document.getElementById('tooltip');
+		const tip = this.tooltipEl ?? document.getElementById('tooltip');
 		let brainHit: any = null;
 		if (this.brainMeshGroup && this.layoutMode === 'brain') {
 			const brainMeshes: THREE.Mesh[] = []; this.brainMeshGroup.traverse((c: any) => { if (c.isMesh) brainMeshes.push(c); });
@@ -341,12 +336,26 @@ export class SceneController {
 				if (this.hovered && this.hovered !== this.selected) (this.hovered.material as any).emissiveIntensity = 0.2;
 				this.hovered = obj; if (obj !== this.selected) (obj.material as any).emissiveIntensity = 0.5;
 			}
-			if (tip) { tip.style.display = 'block'; tip.style.left = e.clientX + 15 + 'px'; tip.style.top = e.clientY + 15 + 'px'; tip.innerHTML = `<strong>${nd.label || 'Unnamed'}</strong><br>Level: ${nd.level} | Importance: ${nd.importance}`; }
+			if (tip) {
+				tip.style.display = 'block'; tip.style.left = e.clientX + 15 + 'px'; tip.style.top = e.clientY + 15 + 'px';
+				// textContent, not innerHTML — labels are user content (XSS sink)
+				tip.replaceChildren();
+				const strong = document.createElement('strong'); strong.textContent = nd.label || 'Unnamed';
+				tip.appendChild(strong); tip.appendChild(document.createElement('br'));
+				tip.appendChild(document.createTextNode(`Level: ${nd.level} | Importance: ${nd.importance}`));
+			}
 		} else if (brainHit) {
 			const regionName = brainHit.userData.brainRegion || brainHit.name;
 			if (this.hovered && this.hovered !== this.selected) (this.hovered.material as any).emissiveIntensity = 0.2;
 			this.hovered = null;
-			if (tip) { tip.style.display = 'block'; tip.style.left = e.clientX + 15 + 'px'; tip.style.top = e.clientY + 15 + 'px'; tip.innerHTML = `<strong>${regionName}</strong><br><em>Click to filter nodes</em>`; }
+			if (tip) {
+				tip.style.display = 'block'; tip.style.left = e.clientX + 15 + 'px'; tip.style.top = e.clientY + 15 + 'px';
+				tip.replaceChildren();
+				const strong = document.createElement('strong'); strong.textContent = regionName;
+				tip.appendChild(strong); tip.appendChild(document.createElement('br'));
+				const em = document.createElement('em'); em.textContent = 'Click to filter nodes';
+				tip.appendChild(em);
+			}
 		} else {
 			if (this.hovered && this.hovered !== this.selected) (this.hovered.material as any).emissiveIntensity = 0.2;
 			this.hovered = null; if (tip) tip.style.display = 'none';
@@ -355,7 +364,7 @@ export class SceneController {
 
 	onClick(event: MouseEvent) {
 		if (this.hovered) {
-			this.selected = this.hovered; this.highlight(); (window as any).showDetail?.(this.hovered.userData.nodeData);
+			this.selected = this.hovered; this.highlight(); this.onSelect?.(this.hovered.userData.nodeData);
 			return;
 		}
 		if (this.brainMeshGroup && this.layoutMode === 'brain') {
@@ -367,8 +376,8 @@ export class SceneController {
 			const hits = this.raycaster.intersectObjects(brainMeshes as any);
 			if (hits.length > 0) {
 				const region = (hits[0].object as any).userData.brainRegion || (hits[0].object as any).name;
-				const fe = (window as any).filterEngine;
-				if (fe) { fe.customTypes = new Set([region]); document.querySelectorAll('.filter-btn.custom-type').forEach((b: any) => b.classList.toggle('active', b.dataset.customType === region)); this.updateVisibility(fe); }
+				// lobe click → Svelte side filters via nodesStore (replaces dead window.filterEngine path)
+				this.onRegionSelect?.(region);
 			}
 		}
 	}
@@ -382,13 +391,14 @@ export class SceneController {
 	}
 
 	clear() {
-		this.nodeObjects.forEach((o) => this.scene.remove(o));
-		this.edgeObjects.forEach((o) => this.scene.remove(o));
-		this.regionObjects.forEach((o) => this.scene.remove(o));
+		this.nodeObjects.forEach((o) => { this.scene.remove(o); disposeObjectResources(o); });
+		this.edgeObjects.forEach((o) => { this.scene.remove(o); disposeObjectResources(o); });
+		this.regionObjects.forEach((o) => { this.scene.remove(o); disposeObjectResources(o); });
 		if (this.brainMeshGroup) this.scene.remove(this.brainMeshGroup);
 		this.nodeObjects = []; this.edgeObjects = []; this.regionObjects = [];
 		this.nodePositions.clear(); this.nodeVelocities.clear();
-		// keep brainMeshGroup cached for reuse like original (not nulled), but removed from scene
+		// keep brainMeshGroup cached for reuse like original (not nulled) — its GPU
+		// resources are disposed only in dispose() below
 	}
 
 	buildFromData(data: any[], mode = 'shell') {
@@ -510,13 +520,8 @@ export class SceneController {
 
 	// EXACT 1:1 from app.js _showBrainLayout — nodes INSIDE lobes, not shells
 	showBrainLayout(data: any[]) {
-		function getRegion(node: any) {
-			const s = node.supertype;
-			if (s && (TYPE_REGION as any)[s]) return (TYPE_REGION as any)[s];
-			return (TYPE_REGION as any)[node.type || 'unknown'] || 'frontal';
-		}
 		const regionNodes: Record<string, any[]> = {};
-		for (const node of data) { if (!node) continue; const r = getRegion(node); (regionNodes[r] ??= []).push(node); }
+		for (const node of data) { if (!node) continue; const r = getBrainRegion(node); (regionNodes[r] ??= []).push(node); }
 		const scale = 2.5;
 		this._brainScale = scale;
 		this._brainNodeRegions = new Map();
@@ -627,15 +632,10 @@ export class SceneController {
 		});
 	}
 
-	updateVisibility(filter: any) {
-		// fallback — Svelte side passes filtered ids via store; keep parity signature
-		const filtered = filter?.apply ? filter.apply([]) : [];
-		const ids = new Set(filtered.map((n: any) => n.id));
-		this.nodeObjects.forEach((o: any) => { if (!o.userData?.nodeId) return; o.visible = ids.size === 0 ? true : ids.has(o.userData.nodeId); });
-	}
-
 	animate = () => {
-		requestAnimationFrame(this.animate); this.updateMovement();
+		if (this._disposed) return;
+		this._rafId = requestAnimationFrame(this.animate);
+		this.updateMovement();
 		this.nodeObjects.forEach((o) => { if ((o as any).isMesh) { (o as any).rotation.y += 0.002; (o as any).rotation.x += 0.001; } });
 		this.renderer.render(this.scene, this.camera);
 	};
@@ -644,5 +644,17 @@ export class SceneController {
 		const r = this.canvas.getBoundingClientRect(); this.camera.aspect = r.width / r.height; this.camera.updateProjectionMatrix(); this.renderer.setSize(r.width, r.height, false);
 	}
 
-	dispose() { this.renderer.dispose(); }
+	dispose() {
+		if (this._disposed) return;
+		this._disposed = true;
+		cancelAnimationFrame(this._rafId);
+		window.removeEventListener('keydown', this._handleKeydown);
+		window.removeEventListener('keyup', this._handleKeyup);
+		window.removeEventListener('resize', this._handleResize);
+		this.renderer.dispose();
+		if (this.brainMeshGroup) {
+			this.brainMeshGroup.traverse((o: any) => disposeObjectResources(o));
+			this.brainMeshGroup = null;
+		}
+	}
 }

@@ -24,14 +24,14 @@
 		void scope; void layout; void query;
 		if (persistTimer) clearTimeout(persistTimer);
 		persistTimer = setTimeout(() => {
-			try { localStorage.setItem(LS_KEY, JSON.stringify({ scope, layout, query })); } catch {}
+			try { localStorage.setItem(LS_KEY, JSON.stringify({ scope, layout, query })); } catch { /* private mode / quota — ignore */ }
 		}, 200);
 		return () => { if (persistTimer) clearTimeout(persistTimer); };
 	});
-	// reactive scope switching — guard against double fetch during localStorage restore
+	// reactive scope switching — store's scope is the single source of truth
 	$effect(() => {
 		void scope;
-		if (scope !== (nodesStore as any).scope && scope !== (nodesStore as any)._scope) nodesStore.setScope(scope, null);
+		if (scope !== nodesStore.scope) nodesStore.setScope(scope, null);
 	});
 </script>
 
@@ -48,7 +48,7 @@
 		<option value="all">all</option>
 		<option value="global">global</option>
 		<option value="project">project (current)</option>
-		{#each nodesStore.availableScopes as s}
+		{#each nodesStore.availableScopes as s (s.scope + '|' + (s.projectName ?? ''))}
 			{#if s.projectName}<option value={`project:${s.projectName}`}>{s.projectName}</option>{/if}
 		{/each}
 	</select>
@@ -65,7 +65,8 @@
 	<div class="ml-auto flex gap-1 flex-wrap items-center">
 		{#each Object.entries(nodesStore.typeCounts).sort((a,b)=>b[1]-a[1]) as [chip, cnt] (chip)}<button class="chip text-[10px] px-2 py-0.5 h-5 {nodesStore.activeTypes.has(chip) ? 'preset-filled-primary-500 text-white' : 'preset-tonal'}" onclick={() => nodesStore.toggleType(chip)} title="Filter by type {chip}">{chip}<span class="badge {nodesStore.activeTypes.has(chip) ? 'preset-filled-surface-50 text-primary-600' : 'preset-filled-surface-200'} text-[9px] px-1 ml-1">{cnt}</span></button>{/each}
 		{#each Object.entries(nodesStore.levelCounts).sort((a,b)=>+a[0]-+b[0]) as [lvl, cnt] (lvl)}<button class="chip text-[10px] px-2 py-0.5 h-5 {nodesStore.activeLevels.has(+lvl) ? 'preset-filled-secondary-500 text-white' : 'preset-tonal'}" onclick={() => nodesStore.toggleLevel(+lvl)} title="Filter by level L{lvl}">L{lvl}<span class="badge preset-filled-surface-200 text-[9px] px-1 ml-1">{cnt}</span></button>{/each}
-		{#if nodesStore.activeTypes.size || nodesStore.activeLevels.size}<button class="btn btn-sm preset-outlined-surface-200 text-[10px] h-5 px-2" onclick={() => nodesStore.clearFilters()}>Clear</button>{/if}
+		{#if nodesStore.activeRegion}<button class="chip text-[10px] px-2 py-0.5 h-5 preset-filled-primary-500 text-white" onclick={() => (nodesStore.activeRegion = null)} title="Clear brain-lobe filter">◈ {nodesStore.activeRegion} ✕</button>{/if}
+		{#if nodesStore.activeTypes.size || nodesStore.activeLevels.size || nodesStore.activeRegion}<button class="btn btn-sm preset-outlined-surface-200 text-[10px] h-5 px-2" onclick={() => nodesStore.clearFilters()}>Clear</button>{/if}
 	</div>
 	{#if children}<span class="ml-2">{@render children()}</span>{/if}
 </div>

@@ -7,6 +7,7 @@
   import DetailPanel from '$lib/components/visualize/DetailPanel.svelte';
   import Modal from '$lib/components/ui/Modal.svelte';
   import { nodesStore } from '$lib/stores/nodes.svelte';
+  import { isBrainRegion } from '$lib/visualize/regions';
   import { Logger } from '$lib/api/logger';
   import { onMount } from 'svelte';
   let query = $state(''); let scope = $state('project'); let layout = $state('hub');
@@ -27,6 +28,12 @@
     return () => { if (searchTimer) clearTimeout(searchTimer); };
   });
   function onSelect(n:any){ selected=n; detailOpen=true; Logger.debug('[detail] select', n.label); }
+  // brain-lobe click in the brain layout — toggle: same lobe again clears the filter
+  function onRegionSelect(region: string) {
+    if (!isBrainRegion(region)) return;
+    nodesStore.activeRegion = nodesStore.activeRegion === region ? null : region;
+    Logger.debug('[visualize] region filter', region, nodesStore.activeRegion ?? 'off');
+  }
 </script>
 
 <div class="space-y-2">
@@ -35,21 +42,17 @@
     <button class="btn btn-sm preset-tonal h-7 text-xs" onclick={()=> listOpen=true}>List ({nodesStore.filtered.length})</button>
   </VisualizeFilters>
   <div class="relative">
-    <VisualizeCanvas nodes={nodesStore.filtered} layout={layout} onSelect={onSelect} statusLabel="{$t('app.title')} · {layout} · {scope}{nodesStore.loading ? ' · loading' : ''}" />
+    <VisualizeCanvas nodes={nodesStore.filtered} layout={layout} onSelect={onSelect} onRegionSelect={onRegionSelect} statusLabel="{$t('app.title')} · {layout} · {scope}{nodesStore.loading ? ' · loading' : ''}" />
     <VisualizeLegend overlay={true} />
   </div>
 </div>
 
 <Modal bind:open={listOpen} title="Results — {nodesStore.filtered.length} nodes">
-  {#snippet children()}
-    <NodeListPanel nodes={nodesStore.filtered} selectedId={selected?.id ?? null} onSelect={(n)=>{ onSelect(n); listOpen=false; }} />
-  {/snippet}
+  <NodeListPanel nodes={nodesStore.filtered} selectedId={selected?.id ?? null} onSelect={(n)=>{ onSelect(n); listOpen=false; }} />
 </Modal>
 
 <Modal bind:open={detailOpen} title={selected?.label ?? 'Detail'} onClose={()=> detailOpen=false}>
-  {#snippet children()}
-    {#key selected?.id}
-      <DetailPanel node={selected} onClose={()=> detailOpen=false} />
-    {/key}
-  {/snippet}
+  {#key selected?.id}
+    <DetailPanel node={selected} onClose={()=> detailOpen=false} />
+  {/key}
 </Modal>

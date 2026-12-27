@@ -1,8 +1,9 @@
 // Step 4 — Nodes store with runes (port of Alpine NodeFilterEngine)
 import { api } from '$lib/api/accessapi';
 import { Logger } from '$lib/api/logger';
+import { getBrainRegion } from '$lib/visualize/regions';
 
-export type Node = { id: string; label: string; content: string; type?: string; level?: number; importance?: number; domain?: string; confidence?: number };
+export type Node = { id: string; label: string; content: string; type?: string; supertype?: string; level?: number; importance?: number; domain?: string; confidence?: number };
 
 class NodesStore {
   query = $state('');
@@ -27,9 +28,13 @@ class NodesStore {
   // chip filters — client-side, like NodeFilterEngine levels/types
   activeTypes = $state<Set<string>>(new Set());
   activeLevels = $state<Set<number>>(new Set());
+  // brain-lobe filter — set by clicking a lobe in the brain layout; filtered through
+  // the SAME getBrainRegion() the layout uses, so click placement always matches
+  activeRegion = $state<string | null>(null);
 
   filtered = $derived.by(() => {
     let arr = this.nodes;
+    if (this.activeRegion) arr = arr.filter((n) => getBrainRegion(n) === this.activeRegion);
     if (this.activeTypes.size) arr = arr.filter((n) => this.activeTypes.has(n.type ?? 'unknown'));
     if (this.activeLevels.size) arr = arr.filter((n) => this.activeLevels.has(n.level ?? -1));
     return arr;
@@ -49,6 +54,7 @@ class NodesStore {
   clearFilters() {
     this.activeTypes = new Set();
     this.activeLevels = new Set();
+    this.activeRegion = null;
   }
 
   async loadScopes() {
@@ -87,6 +93,7 @@ class NodesStore {
     if (opts.mode) this.searchMode = opts.mode;
     this.activeTypes = new Set();
     this.activeLevels = new Set();
+    this.activeRegion = null;
     if (!q.trim()) return this.load(opts);
     this.loading = true;
     const t0 = performance.now();
@@ -115,6 +122,7 @@ class NodesStore {
     }
     this.activeTypes = new Set();
     this.activeLevels = new Set();
+    this.activeRegion = null;
     this.load({ scope: this.scope, projectName: this.currentProject });
   }
 }

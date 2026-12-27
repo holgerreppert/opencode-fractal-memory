@@ -1,4 +1,5 @@
 import { Logger } from '$lib/api/logger';
+import { TYPE_SHAPES, CUSTOM_TYPE_SHAPES } from '$lib/visualize/type-maps';
 
 export class NodeFilterEngine {
   levels = new Set<number>();
@@ -51,9 +52,8 @@ export class NodeFilterEngine {
     this.onUpdate?.();
   }
   private getShape(node: any): string {
-    const c = node.metadata?.customType; if (c === 'middle-term') return 'torus';
-    const m: Record<string, string> = { fact: 'octahedron', concept: 'octahedron', knowledge: 'octahedron', research: 'octahedron', core: 'dodecahedron', decision: 'dodecahedron', lesson: 'dodecahedron', review: 'tetrahedron', architecture: 'box', convention: 'box', rule: 'icosahedron', skill: 'icosahedron', plan: 'cylinder', workflow: 'cone', note: 'sphere', task: 'sphere', session: 'sphere', preference: 'sphere', improvement: 'cylinder', howto: 'cylinder', exploration: 'cylinder', 'debug-investigation': 'cylinder', event: 'tetrahedron', episode: 'tetrahedron', bug: 'tetrahedron', fix: 'tetrahedron', playbook: 'torus', playbook_version: 'torus', dot: 'torusKnot', unknown: 'sphere' };
-    return m[node.type] ?? 'sphere';
+    const c = node.metadata?.customType; if (c && CUSTOM_TYPE_SHAPES[c]) return CUSTOM_TYPE_SHAPES[c];
+    return TYPE_SHAPES[node.type] ?? 'sphere';
   }
   matches(node: any): boolean {
     if (!node || this.hideAll) return false;
