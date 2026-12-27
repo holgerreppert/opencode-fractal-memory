@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { SessionCache } from "../session-cache";
+import { registerSessionCleanup } from "../session-state";
 
 export const DEDUP_CACHE = new Map<string, { output: string; strategy: string }>();
 export const DELTA_CACHE = new Map<string, { raw: string; strategy: string }>();
@@ -90,6 +91,9 @@ export async function purgeOldScratch(): Promise<void> {
 }
 
 const SESSION_CACHES = new Map<string, SessionCache>();
+// Outer session→cache map never evicted (each SessionCache is internally
+// capped) — torn down on session.deleted (audit #10).
+registerSessionCleanup("hook-support:SESSION_CACHES", (sid) => { SESSION_CACHES.delete(sid); });
 
 export function getSessionCache(sessionId: string): SessionCache | null {
   if (!sessionId) return null;

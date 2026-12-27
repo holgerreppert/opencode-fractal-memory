@@ -28,8 +28,11 @@ import { markGraphDirty } from "../application/graph/freshness";
 import { createContextCompressTransformHandler } from "./hooks/context-compress-transform";
 import type { CompactionEvent, PromptEvent, MessagesEvent, OptionsEvent, PluginEvent, PluginHooks, SystemEvent, ToolAfterEvent, ToolBeforeEvent } from "./hooks/types";
 import { runToolResultPipeline, wrapHookHandlerAsTransformer, type ToolResultTransformer } from "./tool-result-pipeline";
+import { registerSessionCleanup } from "../application/session-state";
 
 const TURN_COUNTERS = new Map<string, number>();
+// Session-keyed counter with no eviction — torn down on session.deleted (audit #10).
+registerSessionCleanup("hooks:TURN_COUNTERS", (sid) => { TURN_COUNTERS.delete(sid); });
 
 function nextTurnIndex(sessionId: string): number {
   const cur = TURN_COUNTERS.get(sessionId) ?? 0;

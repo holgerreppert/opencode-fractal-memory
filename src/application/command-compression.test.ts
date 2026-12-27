@@ -7,7 +7,8 @@ import { compressRawText, detectOutputType, compressByType } from "./command-com
 import { classifyShape, applyShapeCompression } from "./command-compression/shape";
 import { compressCommandOutput, type CompressConfig } from "./command-compression";
 import { tryDeltaCompression, updateDeltaCache } from "./command-compression/delta";
-import { addContentDedup, trigramJaccard } from "./command-compression/dedup";
+import { addContentDedup, trigramJaccard, DEDUP_CACHE_MAX_ENTRIES } from "./command-compression/dedup";
+import { createHash } from "node:crypto";
 import { smartFilter, scoreLine, applyWordAbbreviations, estimateTokens } from "./command-compression/utils";
 
 const defaultConfig: CompressConfig = {
@@ -421,6 +422,17 @@ describe("addContentDedup", () => {
     expect(second).not.toBeNull();
     expect(second!.dedup).toBe(true);
     expect(second!.strategy).toBe("dedup");
+  });
+
+  test("evicts oldest entries past DEDUP_CACHE_MAX_ENTRIES", () => {
+    const cache = new Map();
+    for (let i = 0; i < DEDUP_CACHE_MAX_ENTRIES + 5; i++) {
+      addContentDedup(cache, `raw output ${i} ${"y".repeat(120)}`, { output: `c${i}`, strategy: "generic" });
+    }
+    expect(cache.size).toBe(DEDUP_CACHE_MAX_ENTRIES);
+    // newest survives, oldest was evicted
+    expect(cache.has(createHash("sha256").update(`raw output ${DEDUP_CACHE_MAX_ENTRIES + 4} ${"y".repeat(120)}`).digest("hex").slice(0, 16))).toBe(true);
+    expect(cache.has(createHash("sha256").update(`raw output 0 ${"y".repeat(120)}`).digest("hex").slice(0, 16))).toBe(false);
   });
 });
 

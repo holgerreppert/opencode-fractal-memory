@@ -8,6 +8,7 @@ import { isSubstantiveQuery } from "../../application/auto-retrieve/messages";
 import { wasDownvotedThisSession } from "../../application/rate-dedup";
 import { rerank } from "../../infrastructure/llm/rerank";
 import { memLog } from "../../logging";
+import { registerSessionCleanup } from "../../application/session-state";
 import type { MessagesEvent, PluginHooks } from "./types";
 
 interface MemoryNode {
@@ -209,6 +210,9 @@ export function createMessagesTransformHandler(
   const lastInjectionAt = new Map<string, number>();
   const pendingJudge = new Map<string, Map<string, PendingInjection>>();
   const turnBySession = new Map<string, number>();
+  // pendingJudge/turnBySession are plain session-keyed maps with no eviction —
+  // register them for session.deleted teardown (audit #10).
+  registerSessionCleanup("messages-transform:pendingJudge", (sid) => { pendingJudge.delete(sid); turnBySession.delete(sid); });
   // OpenCode re-fires chat.messages.transform on every tool-loop LLM request
   // with the same last user text — dedup so drilldownQuery (3 hybrid searches
   // each) doesn't re-run several times per second for an unchanged query.

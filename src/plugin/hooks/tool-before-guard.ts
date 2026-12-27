@@ -1,6 +1,7 @@
 import type { PluginHooks, ToolAfterEvent, ToolBeforeEvent } from "./types";
 import { isCommandTool } from "./command-tool";
 import { memLog } from "../../logging";
+import { registerSessionCleanup } from "../../application/session-state";
 
 const MAX_HINTS_PER_SESSION = 3;
 const MAX_REWRITES_TRACKED = 50;
@@ -66,6 +67,9 @@ export function createToolBeforeGuardHandler(): PluginHooks {
   // the first run, silently silencing subsequent runs).
   const hintCounts = new Map<string, Map<string, number>>();
   const rewrittenCalls = new Map<string, string>();
+  // hintCounts has no eviction (its sibling rewrittenCalls is cleared) —
+  // torn down on session.deleted (audit #10).
+  registerSessionCleanup("tool-before-guard:hintCounts", (sid) => { hintCounts.delete(sid); });
   return {
     // Rewrite the footgun in `tool.before` so the command never executes
     // mangled: `rg -rn "pat"` → `rg -n "pat"`. `tool.before` output exposes a

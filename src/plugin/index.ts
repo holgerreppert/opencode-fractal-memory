@@ -17,6 +17,7 @@ import { ToastService } from "../infrastructure/toast-service";
 import { incrementTurn } from "../application/re-read-elimination";
 import { registerPlugin, resolveProjectDirectory } from "./registration";
 import { createSessionApi, type SessionApi } from "./session-api";
+import { registerSessionCleanup } from "../application/session-state";
 import type { PluginContext } from "./registration";
 
 // Read the plugin version from the installed package.json next to dist/ (covers
@@ -124,6 +125,7 @@ async function createCore(directory: string, session: SessionApi): Promise<Core>
   const ruleCache: Map<string, { content: string; type: string }> = new Map();
   const ruleCacheDirty = { value: true };
   const sessionInjectionLock: Map<string, boolean> = new Map();
+  registerSessionCleanup("index:sessionInjectionLock", (sid) => { sessionInjectionLock.delete(sid); });
   const latestUserMessage = { value: "" };
 
   t = perfNow();
@@ -171,6 +173,8 @@ async function createCore(directory: string, session: SessionApi): Promise<Core>
 
   const capturedMessageCounts = new Map<string, number>();
   const turnIndexCounters = new Map<string, number>();
+  // Session-keyed counters with no eviction — tear down on session.deleted (audit #10).
+  registerSessionCleanup("index:turnCounters", (sid) => { capturedMessageCounts.delete(sid); turnIndexCounters.delete(sid); });
 
   function nextTurnIndex(sessionId: string): number {
     const cur = turnIndexCounters.get(sessionId) ?? 0;

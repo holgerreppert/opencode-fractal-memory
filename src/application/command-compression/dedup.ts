@@ -16,6 +16,12 @@ export function trigramJaccard(a: string, b: string): number {
   return union > 0 ? intersection / union : 0;
 }
 
+/** Hard cap on the content-dedup cache — every entry holds a full compressed
+ * output string, so an uncapped map grows for the whole process lifetime
+ * (audit #10). Mirrors DELTA_CACHE's deltaMaxCacheSize bound; oldest keys
+ * evict in Map insertion order. */
+export const DEDUP_CACHE_MAX_ENTRIES = 200;
+
 export function addContentDedup(
   store: Map<string, { output: string; strategy: string }>,
   rawOutput: string,
@@ -52,6 +58,11 @@ export function addContentDedup(
 
   if (result) {
     store.set(hash, { output: result.output, strategy: result.strategy });
+    while (store.size > DEDUP_CACHE_MAX_ENTRIES) {
+      const oldest = store.keys().next().value;
+      if (oldest === undefined) break;
+      store.delete(oldest);
+    }
   }
 
   return result ? { ...result, dedup: false } : null;

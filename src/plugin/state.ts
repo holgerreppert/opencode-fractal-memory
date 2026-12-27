@@ -3,16 +3,10 @@ import { memLog } from "../logging";
 
 // NOTE: the old `export let CONTEXT_LIMIT` here was dead (no setter, no
 // importer) — the context window constant lives in src/context-limit.ts.
-export let HIGH_CONTEXT_THRESHOLD = 0.6;
-export let CRITICAL_CONTEXT_THRESHOLD = 0.8;
-export let MAX_INJECTION_TOKENS = 8000;
-export let CORE_INJECTION_TOKENS = 2000;
-export let AUTO_COMPRESS_THRESHOLD = 0.7;
-export function setHighContextThreshold(v: number) { HIGH_CONTEXT_THRESHOLD = v; }
-export function setCriticalContextThreshold(v: number) { CRITICAL_CONTEXT_THRESHOLD = v; }
-export function setMaxInjectionTokens(v: number) { MAX_INJECTION_TOKENS = v; }
-export function setCoreInjectionTokens(v: number) { CORE_INJECTION_TOKENS = v; }
-export function setAutoCompressThreshold(v: number) { AUTO_COMPRESS_THRESHOLD = v; }
+// The five threshold `let`s + setters that used to live here were also dead:
+// nothing ever READ them (injection-debug hard-coded its own copies), so the
+// config keys they mirrored were write-only. The live pressure thresholds are
+// adaptivePressure.warn/aggressive/criticalThreshold (application/adaptive-pressure.ts).
 
 export async function cleanupMiddleTermCaptures(store: MemoryStore, maxAgeDays = 30): Promise<number> {
   try {

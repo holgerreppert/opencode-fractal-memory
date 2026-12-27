@@ -3,10 +3,13 @@ import type { MemConfig } from "../../infrastructure/config/config";
 import { injectionMarker, recordInjection } from "../../application/injection-visibility";
 import { consumeIntentNudge } from "../../application/intent-nudge";
 import { memLog, setSessionId, appendSessionLog } from "../../logging";
+import { registerSessionCleanup } from "../../application/session-state";
 import type { PluginHooks, SystemEvent } from "./types";
 
 const CROSS_SESSION_CACHE = new Map<string, string[]>();
 let lastCrossSessionFetch = 0;
+// Unbounded session→rules cache — torn down on session.deleted (audit #10).
+registerSessionCleanup("seed-rules:CROSS_SESSION_CACHE", (sid) => { CROSS_SESSION_CACHE.delete(sid); });
 
 const RULE_LABELS = [
   { label: "rule:mandatory:memory", type: "mandatory" },
@@ -226,6 +229,11 @@ export function createSeedRulesHandler(
         }
       } catch (err) {
         memLog("error", "injection", "Rule injection failed", { error: String(err) });
+      } finally {
+        // ALWAYS release — a throw anywhere above used to skip the delete at
+        // the end of the handler, permanently short-circuiting this session's
+        // system transform (hooks.ts swallows the error) (audit #10).
+        sessionInjectionLock.delete(sessionId);
       }
 
       out.system = out.system.map((part: string) =>
@@ -252,8 +260,6 @@ REQUIRED: you wrote no intent: line last round. Every message must begin with on
 </system_reminder>`);
       }
       out.system.push(TOOL_DECISION_TREE);
-
-      sessionInjectionLock.delete(sessionId);
 
       if (config?.sessionLog?.enabled) {
         const counts: Record<string, number> = {};

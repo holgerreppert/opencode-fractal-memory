@@ -7,6 +7,7 @@ import { clearIntentNudge } from "../../application/intent-nudge";
 import { drainPendingExtractions, ollamaExtract, warmupExtractionModel } from "../../application/command-compression";
 import { getSessionCache, recordSessionCache } from "../../application/command-compression/hook-support";
 import { cleanupMiddleTermCaptures } from "../state";
+import { registerSessionCleanup, forgetSession } from "../../application/session-state";
 import { ensureBackgroundGraph } from "../../application/graph/build";
 import { replaySessionQueries, formatReplayResult, persistBestStrategy, sweepNodeRatings, adaptBeta, recordSweepOnPersist } from "../../application/dream-rsi";
 import { stampSessionOutcome } from "../../application/outcome-grounding";
@@ -30,6 +31,8 @@ export function createEventHandler(
   // is the only reliable round-end signal — so all three event types funnel
   // into this deduped runner (multiple triggers may land within seconds).
   const lastRunAt = new Map<string, number>();
+// Unbounded session→timestamp map — torn down on session.deleted (audit #10).
+registerSessionCleanup("events:lastRunAt", (sid) => { lastRunAt.delete(sid); });
   const RUN_DEDUP_MS = 20_000;
   const runIdleTasks = async (
     sessionId: string,
@@ -256,6 +259,9 @@ export function createEventHandler(
         activeSessionCount = Math.max(0, activeSessionCount - 1);
         const sessionId = (properties.sessionID as string) ?? "unknown";
         clearIntentNudge(sessionId);
+        // Drop every registered session-keyed module state (counters, caches,
+        // pending queues) so nothing leaks for the process lifetime (audit #10).
+        forgetSession(sessionId);
         if (sl()) {
           appendSessionLog(`[${new Date().toISOString()}] SESSION DELETED | id=${sessionId} | active=${activeSessionCount}`);
         }

@@ -12,7 +12,7 @@ import { startManagementServer } from "../management-server";
 import { SEED_NODES } from "../seed-nodes";
 import { memLog, setLogLevel } from "../logging";
 import { setCacheConfig } from "../application/cache";
-import { setHighContextThreshold, setCriticalContextThreshold, setMaxInjectionTokens, setCoreInjectionTokens, setAutoCompressThreshold, cleanupMiddleTermCaptures } from "../plugin/state";
+import { cleanupMiddleTermCaptures } from "../plugin/state";
 
 export interface ApplicationContext {
   store: MemoryStore;
@@ -122,11 +122,12 @@ async function ensureAssets(): Promise<void> {
 
 async function initializeConfig(directory: string, memConfig: MemConfig): Promise<void> {
   setLogLevel(memConfig.logLevel ?? "info");
-  setHighContextThreshold(memConfig.highContextThreshold);
-  setCriticalContextThreshold(memConfig.criticalContextThreshold);
-  setMaxInjectionTokens(memConfig.maxInjectionTokens);
-  setCoreInjectionTokens(memConfig.coreInjectionTokens);
-  setAutoCompressThreshold(memConfig.autoCompressThreshold);
+  // NOTE: the five threshold keys (highContextThreshold, criticalContextThreshold,
+  // maxInjectionTokens, coreInjectionTokens, autoCompressThreshold) used to be
+  // pushed into plugin/state.ts here — but nothing ever read them (the setters
+  // were a dead path; audit #10). They stay in the config schema so existing
+  // user configs parse; the LIVE pressure thresholds are
+  // adaptivePressure.warn/aggressive/criticalThreshold.
   setCacheConfig(memConfig.cacheSize, memConfig.cacheTTLHours);
 }
 
