@@ -1,7 +1,8 @@
 import type { MemoryStore } from "../storage/sqlite";
 import { memLog } from "../logging";
 
-export let CONTEXT_LIMIT = 128000;
+// NOTE: the old `export let CONTEXT_LIMIT` here was dead (no setter, no
+// importer) — the context window constant lives in src/context-limit.ts.
 export let HIGH_CONTEXT_THRESHOLD = 0.6;
 export let CRITICAL_CONTEXT_THRESHOLD = 0.8;
 export let MAX_INJECTION_TOKENS = 8000;

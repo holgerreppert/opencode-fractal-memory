@@ -1,4 +1,5 @@
 import { writeCompressLog } from "../logging";
+import { CONTEXT_LIMIT } from "../context-limit";
 
 export interface AdaptivePressureConfig {
   enabled: boolean;
@@ -16,7 +17,7 @@ interface PressureState {
 
 let state: PressureState = {
   estimatedTokens: 0,
-  maxTokens: 128000,
+  maxTokens: CONTEXT_LIMIT,
   warningsIssued: new Set(),
   phase: "normal",
 };
@@ -24,7 +25,7 @@ let state: PressureState = {
 export function resetPressureState(maxTokens?: number): void {
   state = {
     estimatedTokens: 0,
-    maxTokens: maxTokens ?? 128000,
+    maxTokens: maxTokens ?? CONTEXT_LIMIT,
     warningsIssued: new Set(),
     phase: "normal",
   };

@@ -5,6 +5,7 @@ import * as path from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/context"
 import { createSignal } from "solid-js"
 import { getLatestPressureSync } from "./storage/sync-pressure"
+import { CONTEXT_LIMIT } from "./context-limit"
 
 declare namespace JSX {
   interface IntrinsicElements {
@@ -12,8 +13,6 @@ declare namespace JSX {
     text: any;
   }
 }
-
-const CONTEXT_LIMIT = 128000
 
 interface MgmtStatus {
   enabled: boolean

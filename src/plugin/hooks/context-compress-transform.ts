@@ -7,8 +7,7 @@ import { getCompressState, rebuildCompressState, markDeadCompressEntries, isUnkn
 import { messageTokens, estimateMessageTokens, realMessageTokens, type SizableMessage } from "../../application/context-compression/message-size";
 import { allFlaggedCandidate } from "../../application/context-compression/candidate";
 import { HIGH_PRIORITY_TOKENS, MEDIUM_PRIORITY_TOKENS, NUDGE_MAX_CONSECUTIVE } from "../../application/context-compression/thresholds";
-
-const CONTEXT_LIMIT_TOKENS = 128000;
+import { CONTEXT_LIMIT } from "../../context-limit";
 
 type TransformMessage = {
   id?: string;
@@ -207,8 +206,8 @@ function buildNudgeLine(
     }
   }
   if (totalTokens <= 0) return null;
-  const pressurePct = Math.round((totalTokens / CONTEXT_LIMIT_TOKENS) * 100);
-  const underPressure = totalTokens / CONTEXT_LIMIT_TOKENS >= pressureThreshold;
+  const pressurePct = Math.round((totalTokens / CONTEXT_LIMIT) * 100);
+  const underPressure = totalTokens / CONTEXT_LIMIT >= pressureThreshold;
   const largestShown = largestFlagged ?? largest;
   const largestStr = largestShown ? `${largestShown.id} (${largestShown.tokens.toLocaleString()} tok)` : "—";
   // Bug 7 (2026-12-17 report): "Stop archiving!" had no channel — the digest

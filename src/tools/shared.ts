@@ -3,7 +3,10 @@ import type { MemoryNode } from "../memory";
 import { estimateTokens } from "../infrastructure/llm/embeddings";
 import { trigramJaccard } from "../application/command-compression/dedup";
 
-export const CONTEXT_LIMIT = 128000;
+// Single source of truth: src/context-limit.ts (re-exported for the tools
+// layer and the root src/tools.ts barrel).
+import { CONTEXT_LIMIT } from "../context-limit";
+export { CONTEXT_LIMIT };
 export const WARN_THRESHOLD = 0.8;
 export const MAX_RECENT_CALLS = 50;
 const TOKEN_CAP_CHARS = 2000;

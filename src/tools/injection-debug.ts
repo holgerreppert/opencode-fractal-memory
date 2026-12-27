@@ -2,8 +2,8 @@ import { tool } from "../tools/define-tool";
 import type { MemoryStore } from "../storage/sqlite";
 import { estimateTokens } from "../infrastructure/llm/embeddings";
 import { wrapWithTracking } from "./shared";
+import { CONTEXT_LIMIT } from "../context-limit";
 
-const CONTEXT_LIMIT = 128000;
 const MAX_INJECTION_TOKENS = 8000;
 const HIGH_CONTEXT_THRESHOLD = 0.6;
 const CRITICAL_CONTEXT_THRESHOLD = 0.8;
