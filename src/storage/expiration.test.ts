@@ -105,6 +105,18 @@ describe("getExpiredNodes", () => {
     expect(expired.find(n => n.id === "skill-expired")).toBeUndefined();
   });
 
+  test("skips structural label families (rule/arch/hub) even when expired", async () => {
+    const { getDb, insertNode } = setup();
+    insertNode({ id: "rule-exp", expiresAt: Date.now() - 1000, label: "rule:mandatory:intent" });
+    insertNode({ id: "arch-exp", expiresAt: Date.now() - 1000, label: "arch:ranking-system" });
+    insertNode({ id: "hub-exp", expiresAt: Date.now() - 1000, label: "fact:opencode-fractal-memory-hub" });
+    insertNode({ id: "normal-exp", expiresAt: Date.now() - 1000, label: "task:ordinary" });
+
+    const expired = await getExpiredNodes(getDb, "project");
+    const ids = expired.map(n => n.id);
+    expect(ids).toEqual(["normal-exp"]);
+  });
+
   test("returns empty when no expired nodes", async () => {
     const { getDb, insertNode } = setup();
     insertNode({ id: "future", expiresAt: Date.now() + 86400000 });
@@ -162,6 +174,24 @@ describe("deleteExpiredNodes", () => {
 
     const deleted = await deleteExpiredNodes(getDb, "project");
     expect(deleted).toBe(0);
+  });
+
+  test("never deletes structural label families (rule/arch/hub)", async () => {
+    const { getDb, db, insertNode } = setup();
+    insertNode({ id: "rule-exp", expiresAt: Date.now() - 1000, label: "rule:mandatory:intent" });
+    insertNode({ id: "arch-exp", expiresAt: Date.now() - 1000, label: "arch:ranking-system" });
+    insertNode({ id: "hub-exp", expiresAt: Date.now() - 1000, label: "fact:opencode-fractal-memory-hub" });
+    insertNode({ id: "normal-exp", expiresAt: Date.now() - 1000, label: "task:ordinary" });
+
+    const deleted = await deleteExpiredNodes(getDb, "project");
+    expect(deleted).toBe(1);
+
+    const normal = db.query("SELECT id FROM memory_nodes WHERE id = ?").get("normal-exp");
+    expect(normal).toBeNull();
+    for (const id of ["rule-exp", "arch-exp", "hub-exp"]) {
+      const row = db.query("SELECT id FROM memory_nodes WHERE id = ?").get(id);
+      expect(row).not.toBeNull();
+    }
   });
 
   test("deletes across all scopes", async () => {

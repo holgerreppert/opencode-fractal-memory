@@ -8,7 +8,10 @@
  * self-improvement loop: better nodes → better retrieval → better sessions.
  *
  * Scoped to project nodes only (not global rules/lessons).
- * Protected types (rule, lesson, dot, workflow, dream-rsi) are never swept.
+ * Protected: sticky, type (rule, lesson, dot, workflow), the rule:/lesson:/dot:/
+ * dream-rsi: label prefixes, AND the structural hub families fact:/arch:/
+ * knowledge:/decision:/convention: (the hub tree is usage-protected only by
+ * accident — access_count > 0 — which this closes).
  * Capped at 20 deletions per sweep to prevent mass data loss.
  *
  * Reference: Dream-RSI (arXiv 2609.14858) — policy improvement via replay
@@ -24,20 +27,18 @@ export interface SweepResult {
 
 const MAX_SUPERSEDED = 20;
 
+// Structural label families the hub tree is built from — never swept.
+const PROTECTED_PREFIXES = ["rule:", "lesson:", "dot:", "dream-rsi:", "fact:", "arch:", "knowledge:", "decision:", "convention:"];
+
 function isProtected(node: {
   sticky: boolean;
   type: string | null;
   label: string | null;
 }): boolean {
-  return node.sticky
-    || node.type === "rule"
-    || node.type === "lesson"
-    || node.type === "dot"
-    || node.type === "workflow"
-    || (node.label ?? "").startsWith("rule:")
-    || (node.label ?? "").startsWith("lesson:")
-    || (node.label ?? "").startsWith("dot:")
-    || (node.label ?? "").startsWith("dream-rsi:");
+  if (node.sticky) return true;
+  if (node.type === "rule" || node.type === "lesson" || node.type === "dot" || node.type === "workflow") return true;
+  const label = node.label ?? "";
+  return PROTECTED_PREFIXES.some((p) => label.startsWith(p));
 }
 
 /**

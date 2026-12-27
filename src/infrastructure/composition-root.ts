@@ -66,6 +66,13 @@ async function ensureSeedRules(store: MemoryStore): Promise<void> {
             parentIds: null,
             embedding: null,
             importance: 1,
+            // Seeds are structural: always sticky, never TTL'd. Without this a
+            // `note`-typed seed resolves to category `episodic` and silently
+            // inherits the 30-day default TTL (queryCreateNode) — it would then
+            // vanish from reads at expiry or be deleted by the history sweep
+            // (rule:mandatory:intent hit exactly this, 2026-12-27).
+            sticky: true,
+            ttlDays: null,
             metadata: seed.metadata ?? null,
           });
           created++;

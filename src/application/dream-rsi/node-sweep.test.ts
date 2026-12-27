@@ -100,6 +100,22 @@ describe("sweepNodeRatings", () => {
     expect(result.superseded).toBe(0);
   });
 
+  test("does not delete structural hub families (fact/arch/knowledge/decision/convention)", async () => {
+    const oldDate = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+    const nodes = [
+      makeNode({ id: "h1", accessCount: 0, createdAt: oldDate, label: "fact:opencode-fractal-memory-hub", type: "fact" }),
+      makeNode({ id: "a1", accessCount: 0, createdAt: oldDate, label: "arch:ranking-system", type: "architecture" }),
+      makeNode({ id: "k1", accessCount: 0, createdAt: oldDate, label: "knowledge:sqlite-storage", type: "knowledge" }),
+      makeNode({ id: "c1", accessCount: 0, createdAt: oldDate, label: "decision:rrf-default-flip", type: "decision" }),
+      makeNode({ id: "v1", accessCount: 0, createdAt: oldDate, label: "convention:config-and-logging", type: "convention" }),
+      // control: an ordinary non-structural node still gets swept
+      makeNode({ id: "x1", accessCount: 0, createdAt: oldDate, label: "random-node", type: "fact" }),
+    ];
+    const store = makeStore(nodes) as unknown as MemoryStore;
+    const result = await sweepNodeRatings(store);
+    expect(result.superseded).toBe(1);
+  });
+
   test("does not promote nodes with insufficient usage", async () => {
     const node = makeNode({ id: "n5", timesUsed: 8, timesHelpful: 8, importance: 0.5 });
     const store = makeStore([node]) as unknown as MemoryStore;
