@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { memLog } from "../logging";
-import { scopeDbPath } from "../infrastructure/db/DbProvider";
+import { scopeDbPath } from "../storage/DbProvider";
 export {
   getProjectDir, getProjectName, getConfigDir, getBackupDir,
   getBackupSources, formatSize,

@@ -2,10 +2,10 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Database } from "bun:sqlite";
-import { runMigrations } from "../../storage/migrations";
-import { withRetryableTransaction } from "../../storage/utils";
-import { memLog } from "../../logging";
-import type { MemoryScope } from "../../storage/types";
+import { runMigrations } from "./migrations";
+import { withRetryableTransaction } from "./utils";
+import { memLog } from "../logging";
+import type { MemoryScope } from "./types";
 
 export function scopeDbPath(projectDirectory: string, scope: MemoryScope, globalDbPath?: string): string {
   return globalDbPath ?? path.join(os.homedir(), ".config", "opencode", "memory.db");

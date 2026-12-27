@@ -1,4 +1,4 @@
-import { DbProvider } from "../../db/DbProvider";
+import { DbProvider } from "../../DbProvider";
 import type { InjectionStore } from "../../../domain/ports/InjectionStore";
 import {
   insertInjectionMetrics, getPendingInjections as getPendingInjectionRows,

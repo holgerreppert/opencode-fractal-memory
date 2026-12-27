@@ -1,4 +1,4 @@
-import { DbProvider } from "../../db/DbProvider";
+import { DbProvider } from "../../DbProvider";
 import type { SessionTracker } from "../../../domain/ports/SessionTracker";
 import {
   insertToolUsageLog, queryToolPatterns, queryFrequentSequences, deleteUsageLog, getToolCategory,

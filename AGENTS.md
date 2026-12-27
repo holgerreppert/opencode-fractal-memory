@@ -50,9 +50,9 @@ Index only — read `docs/features.md` before editing a feature's implementation
 | Directory | Role |
 |---|---|
 | `src/domain/ports/` | Hexagonal ports — interfaces only (`MemoryStore`, `NodeRepository`, `SessionTracker`, …); `src/domain/ranking/` = pure ranking core (weights/features/fusion/intent/pipeline/intent-dist + recency/quality/intent-vector helpers), `src/domain/node-class.ts` = `isDumpNode` — all moved down 2026-12-27 so storage no longer imports application |
-| `src/storage/` | Persistence: `sqlite.ts` (store), `queries/` (SQL modules), `migrations/` |
+| `src/storage/` | Persistence: `sqlite.ts` (store), `queries/` (SQL modules), `migrations/`, `DbProvider.ts` (connection + scope paths), `persistence/sqlite/` (Sqlite*Store port implementations — moved down from `src/infrastructure/` 2026-12-27 to break the storage↔infrastructure cycle) |
 | `src/application/` | Domain logic: command-compression, auto-retrieve, graph, injection-visibility, … |
-| `src/infrastructure/` | Composition root, config, LLM adapters (ONNX/embeddings/cross-encoder/ollama) |
+| `src/infrastructure/` | Composition root, config, LLM adapters (ONNX/embeddings/cross-encoder/ollama), vector index (`vector/hnsw-index`, `sqlite-vec-adapter`); imports storage only from the composition root (wiring), never the reverse |
 | `src/plugin/` | OpenCode adapter: `index.ts` (entry), `hooks.ts` (orchestration), `hooks/` (handlers), `tools/` |
 | `src/tools/` | Agent-facing tools: consolidated memory/context/learn/journal, graph, mcp |
 | `src/management/` | Dashboard server: `routes.ts`, `helpers.ts`, `router.ts`, `backup-ops.ts` (standalone entry is `src/management-standalone.ts`, src root) |

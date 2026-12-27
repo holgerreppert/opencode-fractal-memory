@@ -1,4 +1,4 @@
-import { DbProvider } from "../../db/DbProvider";
+import { DbProvider } from "../../DbProvider";
 import type { LiveFeedStore, ConversationTurn, LiveFeedSnapshot } from "../../../domain/ports/LiveFeedStore";
 import {
   insertConversationTurn,

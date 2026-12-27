@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { Database } from "bun:sqlite";
 import { getHNSWIndex } from "../infrastructure/vector/hnsw-index";
-import { DbProvider } from "../infrastructure/db/DbProvider";
+import { DbProvider } from "./DbProvider";
 import { migrateFromProjectDb } from "./project-db-migration";
 import { tokenize, extractLinks, embeddingToBlob, blobToEmbedding, withRetry, withRetryableTransaction } from "./utils";
 export { extractLinks, embeddingToBlob, blobToEmbedding, tokenize, withRetry, withRetryableTransaction };
@@ -26,11 +26,11 @@ import { getCompressionCandidates as getCompressionCandidatesFn, runCompression 
 import { ensureSeed as ensureSeedFn, resolveNode as resolveNodeFn, getNode as getNodeFn, verifyNode as verifyNodeFn } from "./lifecycle";
 import { runScoreDecay as runScoreDecayFn, calculateNodeConfidence as calculateNodeConfidenceFn } from "./scoring";
 
-import { SqliteSessionTracker } from "../infrastructure/persistence/sqlite/SqliteSessionTracker";
-import { SqliteCompressionStore } from "../infrastructure/persistence/sqlite/SqliteCompressionStore";
-import { SqliteConfigStore } from "../infrastructure/persistence/sqlite/SqliteConfigStore";
-import { SqliteInjectionStore } from "../infrastructure/persistence/sqlite/SqliteInjectionStore";
-import { SqliteLiveFeedStore } from "../infrastructure/persistence/sqlite/SqliteLiveFeedStore";
+import { SqliteSessionTracker } from "./persistence/sqlite/SqliteSessionTracker";
+import { SqliteCompressionStore } from "./persistence/sqlite/SqliteCompressionStore";
+import { SqliteConfigStore } from "./persistence/sqlite/SqliteConfigStore";
+import { SqliteInjectionStore } from "./persistence/sqlite/SqliteInjectionStore";
+import { SqliteLiveFeedStore } from "./persistence/sqlite/SqliteLiveFeedStore";
 
 export type { MemoryScope, MemoryNodeLevel, MemoryNode, MemoryNodeType, MemoryCategory, CreateNodeInput, FractalStats, FractalRetrievalResult, DrilldownResult, MemoryStore } from "./types";
 

@@ -1,7 +1,7 @@
 import * as fs from "node:fs"
 import * as os from "node:os"
 import { Database } from "bun:sqlite"
-import { scopeDbPath } from "../infrastructure/db/DbProvider"
+import { scopeDbPath } from "./DbProvider"
 import { memLog } from "../logging"
 
 export type SyncPressure = {

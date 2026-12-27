@@ -1,4 +1,4 @@
-import { DbProvider } from "../../db/DbProvider";
+import { DbProvider } from "../../DbProvider";
 import type { MemoryScope } from "../../../domain/ports/MemoryStore";
 import type { ConfigStore } from "../../../domain/ports/ConfigStore";
 import { getConfig, setConfig } from "../../../storage/migrations";

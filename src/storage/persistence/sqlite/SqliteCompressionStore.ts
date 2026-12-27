@@ -1,4 +1,4 @@
-import { DbProvider } from "../../db/DbProvider";
+import { DbProvider } from "../../DbProvider";
 import type { CompressionStore, CompressionStatsResult, ContextDashboardResult, ContextPressureEntry, TokenTrackingEntry, TokenHistoryResult } from "../../../domain/ports/CompressionStore";
 import { queryInjectionMetrics } from "../../../storage/injection-events";
 
