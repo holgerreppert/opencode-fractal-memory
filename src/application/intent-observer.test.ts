@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { extractIntentLine, extractIntentLines, captureRoundIntent, captureSessionIntent } from "./intent-observer";
+import { consumeIntentNudge } from "./intent-nudge";
 import type { MemoryStore } from "../storage/sqlite";
 import type { SessionApi } from "../plugin/session-api";
 import type { SessionMessage } from "../plugin/messages";
@@ -74,6 +75,26 @@ describe("extractIntentLine", () => {
 
   test("takes the first intent line", () => {
     expect(extractIntentLine("intent: first\nintent: second")).toBe("first");
+  });
+
+  test("tolerates indentation, bullets and backticks (forgiving parser)", () => {
+    expect(extractIntentLine("  intent: indented line")).toBe("indented line");
+    expect(extractIntentLine("- intent: bulleted line")).toBe("bulleted line");
+    expect(extractIntentLine("* intent: starred line")).toBe("starred line");
+    expect(extractIntentLine("`intent: wrapped line`")).toBe("wrapped line");
+    expect(extractIntentLine("  - `intent: all three`")).toBe("all three");
+    expect(extractIntentLine("\tintent: tab indented")).toBe("tab indented");
+  });
+
+  test("still ignores mentions that are not line-initial", () => {
+    expect(extractIntentLine("check intent: mid-line is not captured")).toBeNull();
+    expect(extractIntentLine("- no intent here")).toBeNull();
+    expect(extractIntentLine("intent-foo: not a line either")).toBeNull();
+  });
+
+  test("decorations never leak into the extracted text", () => {
+    expect(extractIntentLines("  - intent: clean text")).toEqual(["clean text"]);
+    expect(extractIntentLines("`intent: also clean`")).toEqual(["also clean"]);
   });
 });
 
@@ -271,6 +292,59 @@ describe("captureRoundIntent", () => {
     ]);
     expect(status).toBe('intent round 1 q="implementing the seam"');
     expect(stored).toHaveLength(1);
+  });
+});
+
+describe("missing-intent nudge marking", () => {
+  test("a round with no agent line queues the nudge, one-shot", async () => {
+    const { store } = fakeStore();
+    consumeIntentNudge("ses_n1"); // start clean
+    const status = await captureRoundIntent(store, "ses_n1", [
+      msg("user", "please fix the reload 404 bug", "u1"),
+      msg("assistant", "done", "a1"),
+    ]);
+    expect(status).toContain("(inferred)");
+    expect(consumeIntentNudge("ses_n1")).toBe(true);
+    expect(consumeIntentNudge("ses_n1")).toBe(false);
+  });
+
+  test("an agent line suppresses the nudge", async () => {
+    const { store } = fakeStore();
+    consumeIntentNudge("ses_n2");
+    await captureRoundIntent(store, "ses_n2", [
+      msg("assistant", "intent: verifying the retry backoff", "a1"),
+    ]);
+    expect(consumeIntentNudge("ses_n2")).toBe(false);
+  });
+
+  test("a duplicate agent line suppresses the nudge", async () => {
+    const { store } = fakeStore({ has: true });
+    consumeIntentNudge("ses_n3");
+    await captureRoundIntent(store, "ses_n3", [
+      msg("assistant", "intent: planning the vector", "a1"),
+    ]);
+    expect(consumeIntentNudge("ses_n3")).toBe(false);
+  });
+
+  test("a forgiving (bulleted) agent line suppresses the nudge", async () => {
+    const { store, stored } = fakeStore();
+    consumeIntentNudge("ses_n4");
+    const status = await captureRoundIntent(store, "ses_n4", [
+      msg("assistant", "- intent: bulleted but captured", "a1"),
+    ]);
+    expect(status).toContain("intent round 1");
+    expect(stored[0]!.rawText).toBe("bulleted but captured");
+    expect(consumeIntentNudge("ses_n4")).toBe(false);
+  });
+
+  test("no-signal rounds (nothing to infer) still queue the nudge", async () => {
+    const { store } = fakeStore();
+    consumeIntentNudge("ses_n5");
+    const status = await captureRoundIntent(store, "ses_n5", [
+      msg("assistant", "done", "a1"),
+    ]);
+    expect(status).toBe("no intent line in round");
+    expect(consumeIntentNudge("ses_n5")).toBe(true);
   });
 });
 

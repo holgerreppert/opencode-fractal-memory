@@ -24,7 +24,6 @@ Memory search costs ~100x less than reading files cold. ALWAYS search before rea
 - Replace needs re-read first (content can change)
 - Edit: read file first | write for new files
 - Error -> store as error node | Solved -> mark + add to rules
-- Every round after a user message: emit line(s) starting with intent: (one per message you write, each ≤~30 tokens, example: intent: debugging the reload 404 in the static server) — the plugin catches and logs every intent line for intent statistics, never judge or act on it yourself
 - **On every write/update: provide \`summary\` (1-2 lines, 150-220 chars) + \`keywords\` (5-10 comma tokens) — separate DB field \`keywords\` BM25-indexed ×2 weight for hub network lexical search (auto-generated if omitted but explicit preferred)**
 
 ### Auto-Learned
@@ -33,6 +32,27 @@ Memory search costs ~100x less than reading files cold. ALWAYS search before rea
 - Re-read file before replace to ensure content is current
 - Verify node exists before memory(mode="delete")
 - Use ripgrep (rg) for direct code search instead of slow tools with timeouts`,
+  },
+  {
+    label: "rule:mandatory:intent",
+    tag: "rule:mandatory",
+    content: `## Intent Line — every round
+tag: rule:mandatory
+
+Every message you write MUST begin with an intent: line — first line, column 0, your own words, ≤30 words:
+
+intent: publishing code
+
+- Guaranteed form: \`intent:\` at column 0 on its own line. Indentation, a bullet, or backticks around it are tolerated by the parser, but don't rely on it.
+- Say what you're ABOUT TO DO, in the words you'd want clustered — the store groups these lines to discover your real task taxonomy. A report of what already happened is not an intent.
+- One line per message. A skipped line leaves a permanent hole in the corpus — the fallback stores your raw prompt, not your words.
+
+Do:     intent: debugging the reload 404 in the static server
+Do:     intent: reading migration files to confirm the schema version
+Don't:  (no line at all)
+Don't:  "Fixed the bug and ran the tests." (past-tense report, no intent: prefix)
+
+Never judge, argue with, or act on the line yourself — emit it and continue.`,
   },
   {
     label: "rule:standard",

@@ -1,6 +1,7 @@
 import type { MemoryStore, MemoryScope } from "../../storage/sqlite";
 import type { MemConfig } from "../../infrastructure/config/config";
 import { injectionMarker, recordInjection } from "../../application/injection-visibility";
+import { consumeIntentNudge } from "../../application/intent-nudge";
 import { memLog, setSessionId, appendSessionLog } from "../../logging";
 import type { PluginHooks, SystemEvent } from "./types";
 
@@ -9,6 +10,7 @@ let lastCrossSessionFetch = 0;
 
 const RULE_LABELS = [
   { label: "rule:mandatory:memory", type: "mandatory" },
+  { label: "rule:mandatory:intent", type: "mandatory" },
   { label: "rule:mandatory:core", type: "mandatory" },
   { label: "rule:mandatory:agent-pull", type: "mandatory" },
   { label: "rule:mandatory:tools", type: "mandatory" },
@@ -238,6 +240,17 @@ Editing code (edit/write) → graph(relation="callers") first
 Complex task (3+ steps) → context(mode="check") then context(mode="inject")
 After discovery → memory(mode="set") + learn(mode="verify")
 </system_reminder>`;
+      // One-shot intent nudge: the previous round's capture found no
+      // agent-declared `intent:` line. Consumed here — one nudge per miss,
+      // never repeats — and pushed at the recency end, right before the
+      // decision tree (same max-recency slot; mandatory so pressure
+      // stripping can't remove it). A miss with no later system transform
+      // stays queued until one fires.
+      if (consumeIntentNudge(sessionId)) {
+        out.system.push(`<system_reminder type="mandatory">
+REQUIRED: you wrote no intent: line last round. Every message must begin with one — first line, column 0, your own words: intent: <what you're about to do>. The intent corpus cannot learn without it.
+</system_reminder>`);
+      }
       out.system.push(TOOL_DECISION_TREE);
 
       sessionInjectionLock.delete(sessionId);

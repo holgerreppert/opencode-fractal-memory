@@ -3,6 +3,7 @@ import type { MemConfig } from "../../infrastructure/config/config";
 import { memLog, setSessionId, appendSessionLog } from "../../logging";
 import { distillRules, runConsolidation, applyScoreDecay, extractSessionLessons, captureSessionWork } from "../../application";
 import { captureSessionIntent } from "../../application/intent-observer";
+import { clearIntentNudge } from "../../application/intent-nudge";
 import { drainPendingExtractions, ollamaExtract, warmupExtractionModel } from "../../application/command-compression";
 import { getSessionCache, recordSessionCache } from "../../application/command-compression/hook-support";
 import { cleanupMiddleTermCaptures } from "../state";
@@ -253,8 +254,9 @@ export function createEventHandler(
         }
       } else if (type === "session.deleted") {
         activeSessionCount = Math.max(0, activeSessionCount - 1);
+        const sessionId = (properties.sessionID as string) ?? "unknown";
+        clearIntentNudge(sessionId);
         if (sl()) {
-          const sessionId = (properties.sessionID as string) ?? "unknown";
           appendSessionLog(`[${new Date().toISOString()}] SESSION DELETED | id=${sessionId} | active=${activeSessionCount}`);
         }
         if (activeSessionCount === 0) {

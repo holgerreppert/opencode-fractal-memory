@@ -3,15 +3,18 @@ import type { MemoryStore } from "../storage/sqlite";
 import type { SessionApi } from "../plugin/session-api";
 import type { SessionMessage } from "../plugin/messages";
 import { classifyIntent } from "./ranking/intent-dist";
+import { markIntentNudgePending } from "./intent-nudge";
 
 /**
  * Per-round intent capture, feeding the intent usefulness-vector plan
  * (P1 classifier: `ranking/intent-dist.ts`). Two sources:
  *
  * 1. `source: "agent"` — the agent-declared `intent:` lines (own words,
- *    ≤30 words each), taught by the hook-observe-intent seed rule. High
- *    precision when present, but agent compliance is best-effort: agents
- *    (including well-behaved ones) skip the lines in some rounds.
+ *    ≤30 words each), taught by the `rule:mandatory:intent` seed rule and
+ *    corrected by the one-shot missing-intent nudge (intent-nudge.ts) when
+ *    skipped. High precision when present, but agent compliance is
+ *    best-effort: agents (including well-behaved ones) skip the lines in
+ *    some rounds.
  * 2. `source: "inferred"` — fallback when a round has no agent line: the
  *    last user message classified by the P1 heuristic classifier. The user
  *    prompt is ground truth for what the round was about, so corpus coverage
@@ -24,7 +27,14 @@ import { classifyIntent } from "./ranking/intent-dist";
  * opencode 2.x never emits session.idle — by reading the session's messages
  * over the flat SessionApi.
  */
-const INTENT_LINE_RE = /^intent:\s*(.+?)\s*$/gim;
+/**
+ * Agent-declared intent line. Forgiving (2026-12-27): a line written with
+ * leading indentation, a `-`/`*` bullet, or wrapping backticks still counts —
+ * group 1 starts at `intent:`, so decorations never leak into the stored
+ * raw text (the `(message_id, raw_text)` dedupe stays clean). The canonical,
+ * guaranteed form remains column 0 on its own line (`rule:mandatory:intent`).
+ */
+const INTENT_LINE_RE = /^[ \t]*[-*]?[ \t]*`?intent:\s*(.+?)\s*`?\s*$/gim;
 const INTENT_MAX_WORDS = 30;
 /** Cap for classification input — long user messages carry injected context. */
 const INFER_CLASSIFY_MAX_CHARS = 1000;
@@ -111,7 +121,10 @@ export async function captureRoundIntent(
   if (sawAgentLine) {
     return "duplicate (message already recorded)";
   }
-  // No agent line — infer the round's intent from the user prompt instead.
+  // No agent line anywhere in the round — queue the one-shot corrective
+  // nudge for the next system transform (feedback can only reach the NEXT
+  // message; see intent-nudge.ts), then fall back to inference.
+  markIntentNudgePending(sessionId);
   return inferRoundIntent(store, sessionId, messages);
 }
 
