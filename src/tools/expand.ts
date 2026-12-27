@@ -6,7 +6,8 @@ import { TOOL_INSTRUCTIONS } from "./tool-instructions";
 
 const SCRATCH_DIR = path.join(os.homedir(), ".config", "opencode", "scratch");
 
-export function createExpandTool() {
+export function createExpandTool(opts: { scratchDir?: string } = {}) {
+  const scratchDir = opts.scratchDir ?? SCRATCH_DIR;
   return tool({
     description: TOOL_INSTRUCTIONS.expand.description,
     args: {
@@ -18,12 +19,12 @@ export function createExpandTool() {
     async execute(args) {
       let p = args.ref.trim();
       // Allow bare hash
-      if (!p.includes("/") && !p.includes(".out")) p = path.join(SCRATCH_DIR, `${p}.out`);
+      if (!p.includes("/") && !p.includes(".out")) p = path.join(scratchDir, `${p}.out`);
       if (!fs.existsSync(p)) {
         // try with .out extension
         const alt = p.endsWith(".out") ? p : `${p}.out`;
         if (fs.existsSync(alt)) p = alt;
-        else return `Error: ref not found: ${args.ref} (looked in ${SCRATCH_DIR})`;
+        else return `Error: ref not found: ${args.ref} (looked in ${scratchDir})`;
       }
       let raw: string;
       try {

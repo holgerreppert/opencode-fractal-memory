@@ -4,10 +4,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createExpandTool } from "./expand";
 
-const SCRATCH = path.join(os.homedir(), ".config", "opencode", "scratch");
+// Never write into the LIVE ~/.config/opencode/scratch — that directory is the
+// expand tool's real stash surface (production refs live there); tests use a
+// temp dir so a crashed run can't leave expand-test-*.out behind (audit #15).
+const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), "expand-tool-test-"));
 
 describe("expand tool", () => {
-  const tool = createExpandTool();
+  const tool = createExpandTool({ scratchDir: SCRATCH });
   const payload = Array.from({ length: 100 }, (_, i) => (i === 50 ? "ERROR: failure at test 50" : `line ${i} padding`)).join("\n");
   let ref: string;
 
@@ -17,7 +20,7 @@ describe("expand tool", () => {
     fs.writeFileSync(ref, payload, "utf-8");
   });
   afterAll(() => {
-    try { fs.unlinkSync(ref); } catch {}
+    try { fs.rmSync(SCRATCH, { recursive: true, force: true }); } catch {}
   });
 
   test("full returns content with footer", async () => {
