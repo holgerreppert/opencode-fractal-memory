@@ -47,12 +47,12 @@ export const TOOL_INSTRUCTIONS = {
     description: `Compress (prune) conversation messages to free context. Two modes — choose carefully:
 
 ## ARCHIVE (default, delete=false or omitted)
-Content is PERMANENTLY SAVED as a contexthistory memory node and removed from the conversation.
-Recoverable later with memory(mode="fetch", label="LABEL").
-Use for content that is irrelevant NOW but MIGHT be valuable in a future session:
+Content is SAVED as a contexthistory memory node and removed from the conversation.
+Recoverable later with memory(mode="fetch", label="LABEL") — but only within the retention window: archives are kept for historyTtlDays (default 7 days) and are then AUTO-PURGED along with their registry entries. The connection to archived content also dies at compaction, so treat archive as "offload now, likely gone later", not permanent storage.
+Use for content that is irrelevant NOW but MIGHT be valuable in the near term:
 - Large analyses, completed debugging sessions, research results
 - Decisions that might be revisited, code reviews, exploration notes
-Rule of thumb: "Could I need this in 10 sessions?" → archive.
+Rule of thumb: "Could I need this in the next few sessions?" → archive. Anything that must survive longer belongs in a memory node (memory mode="set") instead.
 
 ## DELETE (delete=true)
 Content is PERMANENTLY REMOVED with NO backup. It cannot be recovered.

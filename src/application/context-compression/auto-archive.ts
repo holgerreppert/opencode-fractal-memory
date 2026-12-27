@@ -22,7 +22,7 @@ import type { SessionApi } from "../../plugin/session-api";
 import { memLog } from "../../logging";
 import { getCompressState, rebuildCompressState } from "./state";
 import { estimateMessageTokens, realMessageTokens, partPayloadText, type SizableMessage } from "./message-size";
-import { archiveOneMessage, type FetchedMessage } from "./archive-core";
+import { archiveOneMessage, DEFAULT_HISTORY_TTL_DAYS, type FetchedMessage } from "./archive-core";
 import { isProtectedMessage } from "./protected";
 
 type AutoArchiveConfig = {
@@ -95,7 +95,7 @@ export async function runAutoArchive(
         messageId: t.messageId,
         topic: "auto-archive-policy",
         description: `auto-archived (${t.tokens.toLocaleString()} tok): ${t.text.slice(0, AUTO_DESC_CHARS).replace(/\s+/g, " ").trim()}${t.text.length > AUTO_DESC_CHARS ? "…" : ""}`,
-      }, msg);
+      }, msg, ccConfig?.historyTtlDays ?? DEFAULT_HISTORY_TTL_DAYS);
       archived++;
       savedTokens += t.tokens;
     } catch (err) {

@@ -685,7 +685,7 @@ const DEFAULT_CONFIG: MemConfig = {
     enabled: true,
     permission: "compress",
     maxHistoryNodesPerSession: 30,
-    historyTtlDays: 30,
+    historyTtlDays: 7,
     nudgePressureThreshold: 0.6,
     notificationMode: "chat",
     archivingPaused: false,
@@ -775,7 +775,9 @@ const ContextCompressionSchema = z.object({
   enabled: z.boolean().default(true),
   permission: z.string().default("compress"),
   maxHistoryNodesPerSession: z.number().positive().int().default(30),
-  historyTtlDays: z.number().positive().int().default(30),
+  // Archive lifetime: 7d since the 2026-12-26 write-only audit (organic model
+  // fetches of contexthistory nodes ≈ 0; the connection dies at compaction).
+  historyTtlDays: z.number().positive().int().default(7),
   nudgePressureThreshold: z.number().min(0).max(1).default(0.6),
   notificationMode: z.enum(["off", "chat", "toast"]).default("chat"),
   // Bug 7 (2026-12-17): global default pause for the digest's archive flag
