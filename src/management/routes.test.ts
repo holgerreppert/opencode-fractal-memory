@@ -78,7 +78,7 @@ describe("computeStats", () => {
       { id: "2", type: "event", level: 0, importance: 0.5, usefulnessScore: 0, metadata: null, projectName: null },
     ];
     const stats = computeStats(nodes);
-    expect(stats.nodesPerShape).toEqual({ torus: 1, box: 1 });
+    expect(stats.nodesPerShape).toEqual({ torus: 1, tetrahedron: 1 });
     expect(stats.nodesPerCustomType).toEqual({ "middle-term": 1 });
   });
 
@@ -91,11 +91,13 @@ describe("computeStats", () => {
       { id: "5", type: "contexthistory", level: 0, importance: 0.5, usefulnessScore: 0, metadata: null, projectName: null },
     ];
     const stats = computeStats(nodes);
+    // Shapes come from /shared/type-maps.ts — the SAME map the 3D scene
+    // renders (plan=cylinder, event=tetrahedron …), so stats can't drift.
     expect(stats.nodesPerShape).toEqual({
-      octahedron: 1, torus: 1, box: 1, dodecahedron: 1, sphere: 1,
+      octahedron: 1, cylinder: 1, box: 1, dodecahedron: 1, sphere: 1,
     });
     expect(resolveNodeShape({ type: "fact", metadata: null })).toBe("octahedron");
-    expect(resolveNodeShape({ type: "plan", metadata: null })).toBe("torus");
+    expect(resolveNodeShape({ type: "plan", metadata: null })).toBe("cylinder");
     expect(resolveNodeShape({ type: "architecture", metadata: null })).toBe("box");
     expect(resolveNodeShape({ type: "decision", metadata: null })).toBe("dodecahedron");
     expect(resolveNodeShape({ type: "contexthistory", metadata: null })).toBe("sphere");

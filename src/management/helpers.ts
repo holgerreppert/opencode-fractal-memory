@@ -178,41 +178,11 @@ export function getAvailableScopes(): Array<{ scope: string; path: string }> {
   ];
 }
 
-export const TYPE_SHAPES: Record<string, string> = {
-  note: "sphere",
-  event: "box",
-  episode: "box",
-  concept: "octahedron",
-  summary: "octahedron",
-  core: "dodecahedron",
-  improvement: "sphere",
-  howto: "sphere",
-  skill: "icosahedron",
-  playbook: "torus",
-  fact: "octahedron",
-  lesson: "dodecahedron",
-  rule: "icosahedron",
-  decision: "dodecahedron",
-  architecture: "box",
-  preference: "sphere",
-  convention: "box",
-  knowledge: "octahedron",
-  research: "octahedron",
-  bug: "box",
-  fix: "box",
-  plan: "torus",
-  task: "sphere",
-  exploration: "box",
-  "debug-investigation": "box",
-  review: "sphere",
-  session: "sphere",
-  playbook_version: "torus",
-  unknown: "sphere",
-};
-
-export const CUSTOM_TYPE_SHAPES: Record<string, string> = {
-  "middle-term": "torus",
-};
+// Canonical shape maps live in /shared/type-maps.ts — imported by the frontend
+// visualize scene as well, so stats (`nodesPerShape`) can never drift from what
+// the 3D view renders (the two copies HAD drifted: plan torus-vs-cylinder,
+// event/bug/fix box-vs-tetrahedron, workflow/dot missing here).
+import { TYPE_SHAPES, CUSTOM_TYPE_SHAPES } from "../shared/type-maps";
 
 export function resolveNodeShape(node: { type?: string | null; metadata?: Record<string, unknown> | null }): string {
   const customType = node.metadata?.customType as string | undefined;
