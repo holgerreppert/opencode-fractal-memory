@@ -6,7 +6,7 @@ Plugin providing infinite context memory for OpenCode via SQLite, embeddings, an
 
 - **Layers**: domain ports (`src/domain/ports/`, interfaces only) ← infrastructure (`src/storage/`, `src/infrastructure/`) ← application logic (`src/application/`) ← plugin adapters (`src/plugin/hooks/`); composition root `src/infrastructure/composition-root.ts`.
 - **Storage**: SQLite (`~/.config/opencode/memory.db`), sqlite-vec brute-force cosine on `memory_nodes.embedding_blob` (`src/infrastructure/vector/sqlite-vec-adapter.ts`; `hnsw-index.ts` fallback), FTS5 BM25.
-- **Hooks** (`tool.execute.before`/`after`, `experimental.chat.*.transform`, `chat.message`, `event`): ~20 handlers in `src/plugin/hooks/`, orchestrated by `src/plugin/hooks.ts`.
+- **Hooks** (`tool.execute.before`/`after`, `experimental.chat.*.transform`, `chat.message`, `event`): 25 handlers in `src/plugin/hooks/`, orchestrated by `src/plugin/hooks.ts`.
 - **Round-end signal**: opencode 2.x NEVER emits `session.idle`/`session.status` (proven `64a696d`) — the only reliable round-end hook is `session.execution.succeeded` with `{sessionID}` under `data`. `runIdleTasks(...)` (`src/plugin/hooks/events.ts`) runs intent capture (records EVERY `intent:` line per turn — `extractIntentLines`, dedupe `(message_id, raw_text)`) / auto-lessons / auto-capture behind 3 triggers with 20 s per-session dedup and end-stamps `session_metrics`.
 - **Entry (V2-only)**: `src/plugin/index.ts` → `default { id, setup }` (V1 removed 2026-10-22, never again); `setup(ctx)` registers on domains, `createCore(directory, client)` builds the shared core once. Payload mapping `src/plugin/registration.ts`, message normalization `src/plugin/messages.ts`, hook contract `src/plugin/hooks/types.ts`, `isUsableSessionID()` (`ses_` prefix) in `src/plugin/session-api.ts`.
 - **Management app**: one server `http://localhost:8788` (port `management.sveltePort ?? management.port ?? 8788`) serving Svelte UI (`frontend/build/`) + API (`src/management/routes.ts`); legacy Alpine UI `:8787` removed 2026-10-01.
@@ -35,6 +35,7 @@ Index only — read `docs/features.md` before editing a feature's implementation
 | Auto work capture | round-end successful edits → `work:` node (`autoCapture`, per-session cap) | `src/application/work-capture.ts` |
 | Intent usefulness-vector | 8-intent classifier + per-node `intentVector`; capture records EVERY `intent:` line per turn (`extractIntentLines`, dedupe `(message_id, raw_text)`); ranking weight parked at 0 (2026-12-26 — the 0.05 activation regressed the SWE ce gate tie; capture stays intact) | `src/application/ranking/intent-dist.ts`, `src/application/intent-observer.ts` |
 | Compaction capture bounds | 12 KB total / 2 KB per entry caps; `embedding: null` in hook (no ONNX mid-turn) | `src/plugin/hooks/compaction.ts` |
+| Archive lifecycle | `archivecontext` → `contexthistory:*` chain nodes, 7-day TTL (`contextCompression.historyTtlDays`, default 7 since 2026-12-26) + `runHistorySweep` (startup + 24 h) | `src/application/context-compression/sweep.ts`, `src/application/context-compression/archive-core.ts` |
 | Ranking module | **RRF fusion default `DEFAULT_RRF_K=60`** (won the 2026-12-26 A/B; config `ranking.rrfK`, 0 = linear opt-out; eval `RANK_RRF_K=0` = linear arm); linear model = semantic .45 / bm25 .22 / quality .13 / confidence .05 / usefulness .05 / cost .1 / intent 0 (intent gate parked 2026-12-26; recency = tiebreak) | `src/application/ranking/` |
 | Code graph | `graph` tool; tree-sitter WASM in fresh subprocesses; freshness gate on `shell` (`ensureGraphFresh`) | `src/application/graph/`, `src/tools/graph.ts` |
 | Brain mesh 3D | Desikan-Killiany GLB atlas + brain layout in the visualize tab | `scripts/build-brain-glb.ts` |
@@ -54,7 +55,7 @@ Index only — read `docs/features.md` before editing a feature's implementation
 | `src/infrastructure/` | Composition root, config, LLM adapters (ONNX/embeddings/cross-encoder/ollama) |
 | `src/plugin/` | OpenCode adapter: `index.ts` (entry), `hooks.ts` (orchestration), `hooks/` (handlers), `tools/` |
 | `src/tools/` | Agent-facing tools: consolidated memory/context/learn/journal, graph, mcp |
-| `src/management/` | Dashboard server: `routes.ts`, `helpers.ts`, `management-standalone.ts` |
+| `src/management/` | Dashboard server: `routes.ts`, `helpers.ts`, `router.ts`, `backup-ops.ts` (standalone entry is `src/management-standalone.ts`, src root) |
 | `frontend/build/` | Dashboard UI (SvelteKit static build, served by management-standalone) |
 
 ## Agent Tools (quick reference)
@@ -103,7 +104,13 @@ bun run dev-install --skip-build   # skip tsc, just sync
 
 Then **restart OpenCode** — the running process holds the module cache in memory; disk edits have no effect until restart.
 
-What the script does (scripts/dev-install.ts): builds (`bun run build`, unless `--skip-build`), wipes + re-syncs the cache target and the legacy `~/.config/opencode/node_modules` copy, symlinks the package into `~/.config/opencode/node_modules/` and `<project>/.opencode/node_modules/` so the TUI `tui.json` npm spec `opencode-fractal-memory` resolves — TUI details: docs/features.md, runs `ensureGlobalRegistration()` (writes `REPO_ROOT` into `opencode.json` + `cli.json`, merge-preserving, stripping stale fractal-memory entries), prints the installed version + a RESTART REQUIRED warning, and fails with a non-zero exit if `dist` is missing from the cache. `scripts/postinstall.cjs` does the same for regular `npm install` consumers.
+What the script does (scripts/dev-install.ts) — bullets:
+- builds (`bun run build`, unless `--skip-build`)
+- wipes + re-syncs the cache target and the legacy `~/.config/opencode/node_modules` copy
+- symlinks the package into `~/.config/opencode/node_modules/` and `<project>/.opencode/node_modules/` so the TUI `tui.json` npm spec `opencode-fractal-memory` resolves (TUI details: docs/features.md)
+- runs `ensureGlobalRegistration()` (writes `REPO_ROOT` into `opencode.json` + `cli.json`, merge-preserving, stripping stale fractal-memory entries)
+- prints the installed version + a RESTART REQUIRED warning, and fails with a non-zero exit if `dist` is missing from the cache
+- `scripts/postinstall.cjs` does the same for regular `npm install` consumers
 
 VS Code: use the "Dev Install Plugin (build+clean+sync)" launch config in `.vscode/launch.json`.
 
@@ -111,7 +118,7 @@ VS Code: use the "Dev Install Plugin (build+clean+sync)" launch config in `.vsco
 ```bash
 CACHE=~/.cache/opencode/packages/opencode-fractal-memory@latest/node_modules/opencode-fractal-memory
 cd "$CACHE"
-npm install --no-save graphology graphology-communities-louvain graphology-shortest-path graphology-traversal
+npm install --no-save graphology graphology-communities-louvain graphology-shortest-path graphology-traversal  # npm only for the consumer cache bootstrap — the repo itself is bun-only (see the bun rule below)
 ```
 
 Then restart OpenCode.
@@ -138,8 +145,10 @@ Then restart OpenCode.
 ```bash
 bun run lint              # oxlint — must stay at 0 errors, 0 warnings
 bun run lint:fix          # auto-fix (--fix-dangerously)
-bun test                  # essential suite — fast by default (~15s, 88 files). The two slow benchmark evals (search.loco.test.ts ~5min, search.swecontext.test.ts ~4min) are excluded via pathIgnorePatterns in bunfig.toml
-bun run test:full         # full suite — everything including slow benchmark evals (90 files, ~9min). Uses --path-ignore-patterns 'zz-none' to clear the toml exclusion (CLI replaces toml value entirely)
+bun run typecheck         # tsc --noEmit
+bun run test:essential    # essential suite (bun test) — fast by default (~15s, 98 files). The two slow benchmark evals (search.loco.test.ts ~5min, search.swecontext.test.ts ~4min) are excluded via pathIgnorePatterns in bunfig.toml
+bun test                  # same as test:essential
+bun run test:full         # full suite — everything including slow benchmark evals (100 files, ~9min). Uses --path-ignore-patterns 'zz-none' to clear the toml exclusion (CLI replaces toml value entirely)
 bun run test:slow         # benchmark evals only — the two slow files (needs the 'zz-none' override too: positional filters can't re-include toml-pruned files)
 bun run test:coverage     # coverage run
 ```
@@ -158,17 +167,19 @@ bun run test:coverage     # coverage run
 - `archivecontext(allFlagged:true)` is a WHOLE-SESSION archive, never a default — it includes the current task's messages, so established context/work for the running task would be gone from the live conversation (recoverable only via `memory fetch`); prefer targeted `messageIds`/`range`, and ignore digest nudges that suggest it mid-task. Archives are kept `contextCompression.historyTtlDays` (default 7 days) and then auto-purged by the history sweep (`runHistorySweep`) — long-term content belongs in `memory(mode="set")`
 - Management app config fields: `id` = kebab-case in HTML, load/save in app.js with same pattern
 - Strategy names in `strategy.ts` registry entries must be short strings (ls, test, grep, git-status, git-log, git-diff, git-quick, truncate, generic)
+- **Dream-RSI ratings sweep**: `sweepNodeRatings` (`src/application/dream-rsi/node-sweep.ts`) promotes nodes with consistently helpful usage (ratio > 0.8 and > 10 uses), demotes consistently unhelpful ones (ratio < 0.15 and > 20 uses), and supersedes stale unused nodes (accessCount 0 and older than 30 days; capped at 20 deletions per sweep); protected: sticky nodes, types rule/lesson/dot/workflow, and the label prefixes `rule:`, `lesson:`, `dot:`, `dream-rsi:`, `fact:`, `arch:`, `knowledge:`, `decision:`, `convention:` (PROTECTED_PREFIXES)
 - When graph build has silent failures (file nodes << expected), check the `@xberg-io/tree-sitter-language-pack-wasm` API first (2.2.0 — `getParser`/`availableLanguages` were **removed** in 2.0): `process()` requires a `WasmProcessConfig` instance (plain objects throw `expected instance of WasmProcessConfig`; string feature arrays fail silently), unknown languages throw `Language 'x' not found`, `manifestLanguages()` throws (download feature disabled). Working shape: `new WasmProcessConfig(lang, [WasmFeature.Structure, WasmFeature.Symbols, WasmFeature.Imports])` via `wrapWasmModule()` (`src/application/graph/extract.ts`); all 32 `WASM_LANGS` verified present in the bundle
 
 ## Critical Memory Nodes
 
 `memory(mode="drilldown", label="<label>")` to retrieve full context:
 
-**Project hub** — search `fact:opencode-fractal-memory-hub` FIRST: it maps the project's dynamic memory network (11 children). Static facts live in this file; the hub indexes the in-memory children.
+**Project hub** — search `fact:opencode-fractal-memory-hub` FIRST: it maps the project's dynamic memory network (26 rows). Static facts live in this file; the hub indexes the in-memory children.
 
 | Label | Type | Why |
 |---|---|---|
 | `rule:mandatory:memory` | rule | Memory tool rules (search→get→set chain) |
+| `rule:mandatory:intent` | rule | Intent capture rules: every `intent:` line per message (≤30 words each) is recorded; missing-intent nudge at recency end |
 | `rule:feature:command-compression` | rule | Compression feature details |
 | `rule:feature:memory-tool-usage` | rule | Memory tool best practices + source-of-truth linking |
 | `rule:feature:auto-retrieve` | rule | Auto-retrieve reranking details |
@@ -185,5 +196,6 @@ bun run test:coverage     # coverage run
 | `feat:ci-eval-workflow-2026-12-26` | implementation | CI eval workflow `.github/workflows/eval.yml` (SWE-ContextBench + LoCoMo via `bun run test:slow`; unblock the eval CI) |
 | `knowledge:management-app-architecture` | knowledge | Management app structure, API, tabs |
 | `implementation-plan` | howto | Graph tool implementation plan |
+| `fix:structural-node-stickiness-2026-12-27` | fix | Stickiness audit: structural rule:/arch:/hub:/lesson:/dot: families exempt from TTL sweep; seed nodes seeded no-TTL; 44-node backfill |
 
 Full release history: [CHANGELOG.md](CHANGELOG.md) — single source of truth, not duplicated here.
