@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { MemoryStore } from "../storage/sqlite";
 import type { SessionApi } from "../plugin/session-api";
 import type { SessionMessage } from "../plugin/messages";
-import { classifyIntent } from "./ranking/intent-dist";
+import { classifyIntent } from "../domain/ranking/intent-dist";
 import { markIntentNudgePending } from "./intent-nudge";
 
 /**

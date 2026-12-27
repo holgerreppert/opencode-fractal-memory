@@ -32,47 +32,14 @@ export function removeBM25Index(db: Database, nodeId: string): void {
   db.run("DELETE FROM bm25_doc_stats WHERE node_id = ?", [nodeId]);
 }
 
-export function computeRecencyScore(lastAccessed: Date | null): number {
-  // Unknown access history → neutral recency (no penalty, no boost)
-  if (!lastAccessed) return 1.0;
-  const hoursSinceAccess = (Date.now() - lastAccessed.getTime()) / (1000 * 60 * 60);
-  return Math.exp(-hoursSinceAccess / 24);
-}
-
-// Session-dump artifacts: storedcontext/contexthistory "session-log" dumps
-// (raw [reasoning] transcripts with key_errors summaries) and
-// middle-term/history snapshot blobs. They are low knowledge-density,
-// chronically pollute retrieval with strong cosine matches on generic
-// phrasing, and their content can be huge (up to hundreds of MB) — so they
-// are excluded completely from search and context-pressure accounting. They
-// remain reachable via the dedicated accessors: memory(mode=list) (metadata
-// view), memory(mode=recall_context), and context(mode=middle_term).
-export function isDumpNode(node: Pick<MemoryNode, "type" | "label">): boolean {
-  if (node.type === "storedcontext" || node.type === "contexthistory") return true;
-  const label = (node.label ?? "").toLowerCase();
-  return label.startsWith("middle-term:") || label.startsWith("[history]");
-}
-
-// Type/label-based quality multiplier. Storedcontext "session-log" dumps (raw
-// [reasoning] transcripts with key_errors summaries) are low knowledge-density
-// and chronically pollute retrieval with strong cosine matches on generic
-// phrasing, crowding out curated knowledge. Curated nodes (knowledge:/rule:/
-// skill/playbook) carry the durable signal we actually want — they get a modest
-// boost. Applied multiplicatively to the final RRF importance before it flows
-// to pressure-aware injection (≥0.6/≥0.8), drilldown weights, and the UI.
-export function computeQualityMultiplier(node: MemoryNode): number {
-  const t = node.type;
-  if (isDumpNode(node)) return t === "storedcontext" || t === "contexthistory" ? 0.5 : 0.6;
-  const label = (node.label ?? "").toLowerCase();
-  // Purpose-centric labels — the highest-value content for a coding agent
-  // (ArcticMem Tier-2, Metis, LME-V2): distilled lessons, decisions with
-  // rationale, confirmed conventions, and stable codebase facts.
-  if (label.startsWith("lesson:") || label.startsWith("decision:") || label.startsWith("convention:") || label.startsWith("fact:") || label.startsWith("workflow:")) return 1.3;
-  if (label.startsWith("knowledge:") || label.startsWith("rule:") || label.startsWith("skill:") || label.startsWith("dot:")) return 1.25;
-  if (label.startsWith("plan:") || label.startsWith("task:")) return 1.1;
-  if (t === "skill" || t === "playbook" || t === "core") return 1.15;
-  return 1.0;
-}
+// Moved to domain (the ranking core must not import storage; storage keeps
+// re-exporting so existing importers/tests are unchanged):
+//   computeRecencyScore      → domain/ranking/recency.ts
+//   isDumpNode               → domain/node-class.ts
+//   computeQualityMultiplier → domain/ranking/quality.ts
+export { computeRecencyScore } from "../../domain/ranking/recency";
+export { isDumpNode } from "../../domain/node-class";
+export { computeQualityMultiplier } from "../../domain/ranking/quality";
 
 const BM25_K1 = 1.2;
 const BM25_B = 0.75;

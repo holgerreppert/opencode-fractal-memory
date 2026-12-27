@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { MemConfigSchema } from "./config";
-import { DEFAULT_RRF_K } from "../../application/ranking/pipeline";
+import { DEFAULT_RRF_K } from "../../domain/ranking/pipeline";
 
 describe("ranking.rrfK (RRF-vs-weighted A/B — shipped default rrfK=60)", () => {
   test("absent ranking block → undefined (no ranking key at all)", () => {

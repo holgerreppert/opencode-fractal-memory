@@ -2,7 +2,7 @@ import type {
   MemoryScope, MemoryNode, MemoryNodeLevel, MemoryNodeType,
   MemoryCategory, MemoryDomain, DrilldownResult, SearchIntent, TaskIntent, MemorySubtask,
 } from "./MemoryStore";
-import type { RankWeights } from "../../application/ranking/weights";
+import type { RankWeights } from "../../domain/ranking/weights";
 
 export interface SearchFilter {
   typeFilter?: MemoryNodeType | undefined;

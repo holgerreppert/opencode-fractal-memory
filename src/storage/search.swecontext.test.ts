@@ -6,7 +6,7 @@ import { createSqliteMemoryStore } from "../storage/sqlite";
 import type { MemoryStore, MemoryNode } from "../storage/types";
 import { labelForExperience, loadRelationshipLinks } from "../../scripts/benchmark/datasets/swe-context";
 import { seedSweContextDatabase, SWE_CONTEXT_PROJECT_NAME } from "../../scripts/benchmark/seed-swe-context";
-import { DEFAULT_RRF_K } from "../application/ranking/pipeline";
+import { DEFAULT_RRF_K } from "../domain/ranking/pipeline";
 
 const KS = [3, 5, 10];
 

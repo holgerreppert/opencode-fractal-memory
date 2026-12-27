@@ -9,9 +9,9 @@ import { generateEmbedding } from "../infrastructure/llm/embeddings";
 import { cosineSimilarity } from "../math";
 import { computeBM25ScoresSQL, isDumpNode } from "./queries/search-helpers";
 import { tokenize, blobToEmbedding } from "./utils";
-import { rankCandidates, toRankedNodes, type RankCandidate } from "../application/ranking/pipeline";
-import { DEFAULT_RANK_WEIGHTS, type RankWeights } from "../application/ranking/weights";
-import { rerank, type RerankMode } from "../application/ranking/rerank";
+import { rankCandidates, toRankedNodes, type RankCandidate } from "../domain/ranking/pipeline";
+import { DEFAULT_RANK_WEIGHTS, type RankWeights } from "../domain/ranking/weights";
+import { rerank, type RerankMode } from "../infrastructure/llm/rerank";
 import { memLog } from "../logging";
 
 let fallbackLogged = false;

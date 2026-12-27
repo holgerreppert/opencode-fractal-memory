@@ -1,5 +1,5 @@
-import type { MemoryNode } from "../../../storage/types";
-import { estimateTokens } from "../../../infrastructure/llm/embeddings";
+import type { MemoryNode } from "../../../domain/ports/MemoryStore";
+import { estimateTokens } from "../embeddings";
 
 export interface RerankResult {
   node: MemoryNode;

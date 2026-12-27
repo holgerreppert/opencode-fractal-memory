@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { Database } from "bun:sqlite";
 import { createSqliteMemoryStore } from "../../src/storage/sqlite";
 import type { SearchResult } from "../../src/domain/ports/SearchStore";
-import { classifyIntent, INTENT_ORDER } from "../../src/application/ranking/intent-dist";
+import { classifyIntent, INTENT_ORDER } from "../../src/domain/ranking/intent-dist";
 import type { TaskIntent } from "../../src/storage/types";
 import { labelForExperience, loadExperienceTasks, loadRelationshipLinks } from "./datasets/swe-context";
 import { contentForExperience, seedSweContextDatabase, SWE_CONTEXT_PROJECT_NAME } from "./seed-swe-context";

@@ -2,7 +2,7 @@ import { rerankCandidates, toGateInput, type RerankedItem, type RerankDeps } fro
 import { fallbackScore } from "./scoring";
 import { computeGate } from "../gate";
 import type { Candidate } from "./scoring";
-import type { RankWeights } from "../ranking/weights";
+import type { RankWeights } from "../../domain/ranking/weights";
 import type { MemoryStore } from "../../storage/sqlite";
 
 /** Phase 4 ⑥⑦: union parsed candidates with supplementary wide-retrieve results (dedupe by id). */

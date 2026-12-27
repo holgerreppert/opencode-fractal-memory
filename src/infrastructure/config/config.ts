@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { z } from "zod";
 import { memLog } from "../../logging";
-import { DEFAULT_RRF_K } from "../../application/ranking/pipeline";
+import { DEFAULT_RRF_K } from "../../domain/ranking/pipeline";
 
 export interface MemConfig {
   maxInjectionTokens: number;

@@ -33,10 +33,10 @@ Index only — read `docs/features.md` before editing a feature's implementation
 | Loop guard | 3 identical failures → one `[memory-plugin:loop-guard]` redirect; never stops the turn (`maxNudges` 1/turn) | `src/plugin/hooks/loop-guard.ts` |
 | Refactor tool | `impact` read-only; `apply` dry-run default, backup + verify, all-or-nothing; `undo`/`backups` | `src/application/refactor/`, `src/tools/refactor.ts` |
 | Auto work capture | round-end successful edits → `work:` node (`autoCapture`, per-session cap) | `src/application/work-capture.ts` |
-| Intent usefulness-vector | 8-intent classifier + per-node `intentVector`; capture records EVERY `intent:` line per turn (`extractIntentLines`, dedupe `(message_id, raw_text)`); ranking weight parked at 0 (2026-12-26 — the 0.05 activation regressed the SWE ce gate tie; capture stays intact) | `src/application/ranking/intent-dist.ts`, `src/application/intent-observer.ts` |
+| Intent usefulness-vector | 8-intent classifier + per-node `intentVector`; capture records EVERY `intent:` line per turn (`extractIntentLines`, dedupe `(message_id, raw_text)`); ranking weight parked at 0 (2026-12-26 — the 0.05 activation regressed the SWE ce gate tie; capture stays intact) | `src/domain/ranking/intent-dist.ts`, `src/application/intent-observer.ts` |
 | Compaction capture bounds | 12 KB total / 2 KB per entry caps; `embedding: null` in hook (no ONNX mid-turn) | `src/plugin/hooks/compaction.ts` |
 | Archive lifecycle | `archivecontext` → `contexthistory:*` chain nodes, 7-day TTL (`contextCompression.historyTtlDays`, default 7 since 2026-12-26) + `runHistorySweep` (startup + 24 h) | `src/application/context-compression/sweep.ts`, `src/application/context-compression/archive-core.ts` |
-| Ranking module | **RRF fusion default `DEFAULT_RRF_K=60`** (won the 2026-12-26 A/B; config `ranking.rrfK`, 0 = linear opt-out; eval `RANK_RRF_K=0` = linear arm); linear model = semantic .45 / bm25 .22 / quality .13 / confidence .05 / usefulness .05 / cost .1 / intent 0 (intent gate parked 2026-12-26; recency = tiebreak) | `src/application/ranking/` |
+| Ranking module | **RRF fusion default `DEFAULT_RRF_K=60`** (won the 2026-12-26 A/B; config `ranking.rrfK`, 0 = linear opt-out; eval `RANK_RRF_K=0` = linear arm); linear model = semantic .45 / bm25 .22 / quality .13 / confidence .05 / usefulness .05 / cost .1 / intent 0 (intent gate parked 2026-12-26; recency = tiebreak) | `src/domain/ranking/` |
 | Code graph | `graph` tool; tree-sitter WASM in fresh subprocesses; freshness gate on `shell` (`ensureGraphFresh`) | `src/application/graph/`, `src/tools/graph.ts` |
 | Brain mesh 3D | Desikan-Killiany GLB atlas + brain layout in the visualize tab | `scripts/build-brain-glb.ts` |
 | TUI sidebar | `src/tui.tsx` — discovery via `tui.json` (global/project, NEVER inside the package) | `src/tui.tsx` |
@@ -49,7 +49,7 @@ Index only — read `docs/features.md` before editing a feature's implementation
 
 | Directory | Role |
 |---|---|
-| `src/domain/ports/` | Hexagonal ports — interfaces only (`MemoryStore`, `NodeRepository`, `SessionTracker`, …) |
+| `src/domain/ports/` | Hexagonal ports — interfaces only (`MemoryStore`, `NodeRepository`, `SessionTracker`, …); `src/domain/ranking/` = pure ranking core (weights/features/fusion/intent/pipeline/intent-dist + recency/quality/intent-vector helpers), `src/domain/node-class.ts` = `isDumpNode` — all moved down 2026-12-27 so storage no longer imports application |
 | `src/storage/` | Persistence: `sqlite.ts` (store), `queries/` (SQL modules), `migrations/` |
 | `src/application/` | Domain logic: command-compression, auto-retrieve, graph, injection-visibility, … |
 | `src/infrastructure/` | Composition root, config, LLM adapters (ONNX/embeddings/cross-encoder/ollama) |
@@ -135,7 +135,7 @@ Then restart OpenCode.
 - **`exactOptionalPropertyTypes: true`** — optional params use `param?: Type | undefined`; callers omit, don't pass `undefined`
 - **Zod v4 at external boundaries only** — parse at I/O edges (`CreateNodeInput`), not on internal calls (trusted code)
 - **`Record<string, unknown>` over `any`** — for dynamic objects; `unknown` for catch clauses, callback params. Exceptions: `wrapWithTracking(toolDef: any)`, `Bun.spawn` flags in `management-server.ts` (no viable type)
-- **Hexagonal architecture** — ports in `src/domain/ports/`, implementations in `src/storage/` + `src/infrastructure/`, logic in `src/application/`, adapters in `src/plugin/hooks/`
+- **Hexagonal architecture** — ports in `src/domain/ports/`, pure domain logic in `src/domain/` (ranking core `src/domain/ranking/`, `node-class.ts`), implementations in `src/storage/` + `src/infrastructure/`, use-case logic in `src/application/`, adapters in `src/plugin/hooks/`; layers only import downward (storage/application → domain, never back)
 - **Composition-root** — `src/infrastructure/composition-root.ts`: split by concern (`initializeStore`, `ensureAssets`, `initializeConfig`, `maybeStartManagement`)
 - **Interfaces + free functions over abstract classes**
 - **Test mocks: typed partials, no `as any`** — use `as unknown as Type` or `Record<string, unknown>`

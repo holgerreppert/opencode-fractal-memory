@@ -6,7 +6,7 @@ import { createSqliteMemoryStore } from "../storage/sqlite";
 import type { MemoryStore, MemoryNode } from "../storage/types";
 import { CATEGORY_LABELS } from "../../scripts/benchmark/datasets/locomo";
 import { seedLocomoDatabase, LOCOMO_PROJECT_NAME } from "../../scripts/benchmark/seed-locomo";
-import { DEFAULT_RRF_K } from "../application/ranking/pipeline";
+import { DEFAULT_RRF_K } from "../domain/ranking/pipeline";
 
 const KS = [3, 5, 10];
 

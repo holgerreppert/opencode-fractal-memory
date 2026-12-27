@@ -1,4 +1,4 @@
-import type { SearchIntent, MemorySubtask } from "../../storage/types";
+import type { SearchIntent, MemorySubtask } from "../ports/MemoryStore";
 
 /**
  * Subtask-aligned boost (Shen 2602.21611): when a query declares which coding

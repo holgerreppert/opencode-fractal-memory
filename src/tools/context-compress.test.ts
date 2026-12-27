@@ -27,7 +27,7 @@ function makeClient(sessionId: string) {
           id: "msg-2", role: "assistant", time: { created: Date.now() - 3000 },
           parts: [
             { type: "text", text: "The ranking module uses a feature-weighted linear model with semantic, bm25, quality, confidence, and usefulness features. It replaced RRF fusion." },
-            { type: "tool_use", name: "read", input: { filePath: "src/application/ranking/weights.ts" } },
+            { type: "tool_use", name: "read", input: { filePath: "src/domain/ranking/weights.ts" } },
             { type: "tool_result", text: "weights defined here", isError: false },
           ],
         },

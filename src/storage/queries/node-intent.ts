@@ -11,31 +11,12 @@ import { withRetry } from "../utils";
  * `editCount`, …) are preserved. Worst case under a rare concurrent
  * idle race is a lost +1, never corruption.
  */
-export interface IntentVector {
-  [intent: string]: number;
-}
-
-/** Parse an `intentVector` out of node metadata (object or raw JSON text). */
-export function parseIntentVector(metadata: unknown): IntentVector {
-  let value: unknown = metadata;
-  if (typeof value === "string") {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return {};
-    }
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const raw = (value as { intentVector?: unknown }).intentVector;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const vector: IntentVector = {};
-  for (const [intent, count] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof count === "number" && Number.isFinite(count) && count > 0) {
-      vector[intent] = count;
-    }
-  }
-  return vector;
-}
+/** Parse an `intentVector` out of node metadata (object or raw JSON text).
+ * Definition moved to domain/ranking/intent-vector.ts (the ranking feature
+ * extractor must not import storage) — re-exported here for existing users. */
+export { parseIntentVector } from "../../domain/ranking/intent-vector";
+export type { IntentVector } from "../../domain/ranking/intent-vector";
+import { parseIntentVector } from "../../domain/ranking/intent-vector";
 
 /** Increment `metadata.intentVector[intent]` for each existing node. */
 export async function bumpNodeIntentVector(

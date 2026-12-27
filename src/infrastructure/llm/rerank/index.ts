@@ -1,4 +1,4 @@
-import type { MemoryNode } from "../../../storage/types";
+import type { MemoryNode } from "../../../domain/ports/MemoryStore";
 import { rerankKeyword } from "./keyword";
 import { rerankCrossEncoder } from "./cross-encoder";
 

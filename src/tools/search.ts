@@ -3,7 +3,7 @@ import type { MemoryStore } from "../storage/sqlite";
 import type { MemoryDomain, MemoryNodeLevel, MemoryNodeType, MemorySubtask, TaskIntent } from "../storage/types";
 import { estimateTokens, generateEmbedding } from "../infrastructure/llm/embeddings";
 import { searchNodes } from "../application/search";
-import type { RankWeights } from "../application/ranking/weights";
+import type { RankWeights } from "../domain/ranking/weights";
 import { getActiveRerankMode } from "../application/dream-rsi/replay-evaluator";
 import { resolveNode, wrapWithContextWarning, wrapWithTracking, lastSearchResults } from "./shared";
 

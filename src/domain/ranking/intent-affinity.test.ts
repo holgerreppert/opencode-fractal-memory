@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { MemoryNode } from "../../storage/types";
+import type { MemoryNode } from "../ports/MemoryStore";
 import { computeIntentAffinity } from "./features";
 import { rankCandidates, type RankCandidate } from "./pipeline";
 import { DEFAULT_RANK_WEIGHTS } from "./weights";

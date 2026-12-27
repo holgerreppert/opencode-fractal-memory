@@ -1,6 +1,6 @@
-import type { MemoryNode, TaskIntent } from "../../storage/types";
-import { parseIntentVector } from "../../storage/queries/node-intent";
-import { computeQualityMultiplier } from "../../storage/queries/search-helpers";
+import type { MemoryNode, TaskIntent } from "../ports/MemoryStore";
+import { parseIntentVector } from "./intent-vector";
+import { computeQualityMultiplier } from "./quality";
 
 /**
  * Normalized ranking features, all on [0,1]. The unified feature-weighted

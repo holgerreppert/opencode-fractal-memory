@@ -9,7 +9,7 @@
  * the highest total wins, ties break toward the earlier match position.
  * `confidence` = winning score / total score (rounded, 0 = no signal).
  */
-import type { TaskIntent } from "../../storage/types";
+import type { TaskIntent } from "../ports/MemoryStore";
 
 export type { TaskIntent };
 

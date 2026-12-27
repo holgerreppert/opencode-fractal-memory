@@ -6,7 +6,7 @@ import { injectionMarker, recordInjection } from "../../application/injection-vi
 import { getActiveRerankMode } from "../../application/dream-rsi";
 import { isSubstantiveQuery } from "../../application/auto-retrieve/messages";
 import { wasDownvotedThisSession } from "../../application/rate-dedup";
-import { rerank } from "../../application/ranking/rerank";
+import { rerank } from "../../infrastructure/llm/rerank";
 import { memLog } from "../../logging";
 import type { MessagesEvent, PluginHooks } from "./types";
 

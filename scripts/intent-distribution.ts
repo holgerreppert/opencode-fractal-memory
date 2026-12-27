@@ -8,7 +8,7 @@
 import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { INTENT_ORDER, classifyIntent, intentDistribution } from "../src/application/ranking/intent-dist";
+import { INTENT_ORDER, classifyIntent, intentDistribution } from "../src/domain/ranking/intent-dist";
 
 const dbPath = join(homedir(), ".config", "opencode", "memory.db");
 const db = new Database(dbPath, { readonly: true });

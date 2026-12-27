@@ -10,8 +10,8 @@ import type {
   TaskIntent,
 } from "../domain/ports/MemoryStore";
 import type { SearchStore, SearchResult } from "../domain/ports/SearchStore";
-import type { RankWeights } from "./ranking/weights";
-import { DEFAULT_RRF_K } from "./ranking/pipeline";
+import type { RankWeights } from "../domain/ranking/weights";
+import { DEFAULT_RRF_K } from "../domain/ranking/pipeline";
 
 /**
  * Unified search mode. `hybrid` (default) fuses semantic + BM25 with the

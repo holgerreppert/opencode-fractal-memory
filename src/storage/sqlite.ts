@@ -20,7 +20,7 @@ export { CompressionHelper, COMPRESSION_LEVELS };
 import { getExpiredNodes as getExpiredNodesFn, deleteExpiredNodes as deleteExpiredNodesFn, pruneNodes as pruneNodesFn } from "./expiration";
 import { backfillLinks as backfillLinksFn, backfillBinaryEmbeddingsAndBM25 as backfillBinaryEmbeddingsAndBM25Fn, backfillSupertype as backfillSupertypeFn, rebuildHNSWIndex as rebuildHNSWIndexFn, purgeOrphanIndexRows as purgeOrphanIndexRowsFn } from "./maintenance";
 import { searchByEmbedding as searchByEmbeddingFn, detectTopicBoundaries as detectTopicBoundariesFn, drilldownQuery as drilldownQueryFn, getDrilldownPath as getDrilldownPathFn } from "./search";
-import type { RankWeights } from "../application/ranking/weights";
+import type { RankWeights } from "../domain/ranking/weights";
 import { retrieveFractal as retrieveFractalFn, getFractalStats as getFractalStatsFn } from "./navigation";
 import { getCompressionCandidates as getCompressionCandidatesFn, runCompression as runCompressionFn, runPatternExtraction as runPatternExtractionFn } from "./compress-ops";
 import { ensureSeed as ensureSeedFn, resolveNode as resolveNodeFn, getNode as getNodeFn, verifyNode as verifyNodeFn } from "./lifecycle";

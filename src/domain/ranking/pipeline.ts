@@ -1,10 +1,10 @@
-import type { MemoryNode, MemoryNodeLevel, SearchIntent, TaskIntent, MemorySubtask } from "../../storage/types";
+import type { MemoryNode, MemoryNodeLevel, SearchIntent, TaskIntent, MemorySubtask } from "../ports/MemoryStore";
 import { extractFeatures, type RankFeatures } from "./features";
 import { fuseScore, normalizeFusedScore } from "./fusion";
 import type { RankWeights } from "./weights";
 import { DEFAULT_RANK_WEIGHTS } from "./weights";
 import { computeIntentWeight, computeSubtaskWeight } from "./intent";
-import { computeRecencyScore } from "../../storage/queries/search-helpers";
+import { computeRecencyScore } from "./recency";
 import { cosineSimilarity } from "../../math";
 import { memLog } from "../../logging";
 

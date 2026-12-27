@@ -2,7 +2,7 @@ import { tool } from "../../tools/define-tool";
 import type { MemoryStore } from "../../storage/sqlite";
 import { MemoryGet, MemorySet, MemoryDelete, MemoryList, MemoryFetch, MemoryReplace } from "../core";
 import { MemorySearch, MemoryDrilldown, MemoryDrilldownQuery } from "../search";
-import type { RankWeights } from "../../application/ranking/weights";
+import type { RankWeights } from "../../domain/ranking/weights";
 import type { ToolDefinition } from "../define-tool";
 import { TOOL_INSTRUCTIONS } from "../tool-instructions";
 

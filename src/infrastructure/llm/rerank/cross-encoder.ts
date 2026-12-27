@@ -1,5 +1,5 @@
-import type { MemoryNode } from "../../../storage/types";
-import { rerankDocuments } from "../../../infrastructure/llm/ollama";
+import type { MemoryNode } from "../../../domain/ports/MemoryStore";
+import { rerankDocuments } from "../ollama";
 
 /**
  * Cross-encoder rerank via the local ONNX model (ms-marco-MiniLM-L6-v2).
