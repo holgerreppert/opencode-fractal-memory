@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeEach } from "bun:test";
 import { Database } from "bun:sqlite";
 import { runMigrations } from "./migrations";
-import { backfillBinaryEmbeddingsAndBM25, rebuildHNSWIndex, backfillLinks } from "./maintenance";
+import { backfillBinaryEmbeddingsAndBM25, rebuildHNSWIndex, backfillLinks, purgeOrphanIndexRows } from "./maintenance";
 import { getHNSWIndex } from "../infrastructure/vector/hnsw-index";
 
 type MemoryScopes = "global" | "project";
@@ -232,5 +232,45 @@ describe("rebuildHNSWIndex", () => {
     const hnsw = getHNSWIndex();
     const stats = hnsw.getStats();
     expect(stats.projectNodes).toBe(0);
+  });
+});
+
+describe("purgeOrphanIndexRows", () => {
+  test("removes index rows whose node no longer exists, keeps rows of live nodes", () => {
+    const { db } = setup();
+    const live = insertNode(db, { id: "live-1" });
+
+    // Live rows — must survive.
+    db.run("INSERT INTO bm25_index (term, node_id, frequency, scope) VALUES ('hello', ?, 1, 'project')", [live]);
+    db.run("INSERT INTO bm25_doc_stats (node_id, token_count, scope) VALUES (?, 5, 'project')", [live]);
+    db.run("INSERT INTO memory_links (source_id, target_label, target_id) VALUES (?, 'target', NULL)", [live]);
+
+    // Orphan rows — node gone (legacy bulk-delete leak, pre-2026-12-20).
+    db.run("INSERT INTO bm25_index (term, node_id, frequency, scope) VALUES ('ghost', 'gone-1', 1, 'global')");
+    db.run("INSERT INTO bm25_index (term, node_id, frequency, scope) VALUES ('phantom', 'gone-1', 2, 'global')");
+    db.run("INSERT INTO bm25_doc_stats (node_id, token_count, scope) VALUES ('gone-1', 9, 'global')");
+    db.run("INSERT INTO memory_links (source_id, target_label, target_id) VALUES ('gone-1', 'x', NULL)");
+    db.run(
+      "INSERT INTO temporal_edges (id, source_node_id, target_node_id, edge_type, created_at) VALUES ('e-orph', 'gone-1', 'other', 'before', 0)",
+    );
+
+    const res = purgeOrphanIndexRows(db);
+
+    expect(res).toEqual({ bm25Index: 2, bm25DocStats: 1, memoryLinks: 1, temporalEdges: 1 });
+    expect((db.query("SELECT COUNT(*) AS c FROM bm25_index").get() as { c: number }).c).toBe(1);
+    expect((db.query("SELECT COUNT(*) AS c FROM bm25_doc_stats").get() as { c: number }).c).toBe(1);
+    expect((db.query("SELECT COUNT(*) AS c FROM memory_links").get() as { c: number }).c).toBe(1);
+    expect((db.query("SELECT COUNT(*) AS c FROM temporal_edges").get() as { c: number }).c).toBe(0);
+    // Live node's rows untouched.
+    expect(
+      (db.query("SELECT COUNT(*) AS c FROM bm25_index WHERE node_id = ?").get(live) as { c: number }).c,
+    ).toBe(1);
+  });
+
+  test("returns all zeros on a clean database", () => {
+    const { db } = setup();
+    insertNode(db, { id: "only" });
+
+    expect(purgeOrphanIndexRows(db)).toEqual({ bm25Index: 0, bm25DocStats: 0, memoryLinks: 0, temporalEdges: 0 });
   });
 });

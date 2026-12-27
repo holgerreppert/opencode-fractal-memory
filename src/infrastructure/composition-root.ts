@@ -6,6 +6,7 @@ import { loadMemConfig } from "./config/config";
 import { generateEmbeddingWithSegments } from "./llm/embeddings";
 import { ensureModels, ensureAgentFiles, ensureCommandFiles } from "../ensure-models";
 import { createAutoRetrieveHook } from "../application";
+import { runHistorySweep } from "../application/context-compression/sweep";
 import type { SessionApi } from "../plugin/session-api";
 import { startManagementServer } from "../management-server";
 import { SEED_NODES } from "../seed-nodes";
@@ -18,6 +19,8 @@ export interface ApplicationContext {
   memConfig: MemConfig;
   managementStarted: boolean;
 }
+
+const HISTORY_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 async function ensureSeedRules(store: MemoryStore): Promise<void> {
   let created = 0;
@@ -194,6 +197,17 @@ export function startApplicationBackground(ctx: ApplicationContext, directory: s
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    // Archive lifecycle sweep (runHistorySweep): the first run is the one-off
+    // cleanup of accumulated zombie rows (expired chain nodes + dead registry
+    // entries — 2026-12-26 audit), then every 24h. Logged, never fatal —
+    // cleanup must not affect the session.
+    const sweep = (): void => {
+      void runHistorySweep(ctx.store).catch((err) =>
+        memLog("error", "context-compress", "History sweep failed", { error: String(err) }),
+      );
+    };
+    sweep();
+    setInterval(sweep, HISTORY_SWEEP_INTERVAL_MS);
   })();
 }
 

@@ -11,6 +11,11 @@ import { realMessageTokens } from "./message-size";
 
 export const MAX_HISTORY_NODE_CHARS = 50_000;
 export const MAX_MESSAGE_TEXT_CHARS = 2_000;
+// Archive lifetime fallback — production callers pass
+// config.contextCompression.historyTtlDays (default 7 since 2026-12-26: the
+// write-only audit showed organic fetches ≈ 0, so long retention only grew
+// zombie rows). The default here guards direct/legacy call sites.
+export const DEFAULT_HISTORY_TTL_DAYS = 7;
 
 export type FetchedMessage = {
   id?: string;
@@ -62,6 +67,7 @@ export async function appendToHistory(
   store: MemoryStore,
   sessionId: string,
   slice: { msgRef: string; topic: string; description: string; messageEntry: string },
+  ttlDays: number = DEFAULT_HISTORY_TTL_DAYS,
 ): Promise<string> {
   const sliceText = formatArchivedSlice(slice, slice.messageEntry);
   const startIndex = await getCurrentHistoryIndex(store, sessionId);
@@ -69,7 +75,7 @@ export async function appendToHistory(
 
   let node = await getHistoryNode(store, sessionId, index);
   if (!node) {
-    node = await createHistoryNode(store, sessionId, index);
+    node = await createHistoryNode(store, sessionId, index, ttlDays);
   }
   // Rotate forward while the current node can't fit the slice. Existing nodes
   // at higher indices are REUSED (get-or-create), never blindly re-INSERTed —
@@ -84,7 +90,7 @@ export async function appendToHistory(
       node = existing;
       continue; // re-check capacity on the reused node
     }
-    node = await createHistoryNode(store, sessionId, index);
+    node = await createHistoryNode(store, sessionId, index, ttlDays);
     break; // freshly created node is empty — fits by definition
   }
   if (index !== startIndex) {
@@ -92,9 +98,10 @@ export async function appendToHistory(
   }
   const newContent = `${node.content ?? ""}\n\n${sliceText}`.trim();
   // ttlDays refresh: a write means this chain node is active again — revived
-  // TTL-expired nodes get a fresh 30-day window (queryUpdateNode recomputes
-  // expires_at from ttlDays), so freshly archived content stays retrievable.
-  await store.updateNode(node.id, { content: newContent, ttlDays: 30 });
+  // TTL-expired nodes get a fresh window (queryUpdateNode recomputes
+  // expires_at from ttlDays), so freshly archived content stays retrievable
+  // until the history sweep (runHistorySweep) actually deletes it.
+  await store.updateNode(node.id, { content: newContent, ttlDays });
   return node.label ?? `contexthistory:${sessionId}:${node.id.slice(0, 8)}`;
 }
 
@@ -134,7 +141,7 @@ async function getHistoryNode(store: MemoryStore, sessionId: string, index: numb
   }
 }
 
-async function createHistoryNode(store: MemoryStore, sessionId: string, index: number): Promise<{ id: string; content?: string; label?: string | null }> {
+async function createHistoryNode(store: MemoryStore, sessionId: string, index: number, ttlDays: number): Promise<{ id: string; content?: string; label?: string | null }> {
   const label = `contexthistory:${sessionId}:${index}`;
   try {
     const node = await store.createNode({
@@ -150,7 +157,7 @@ async function createHistoryNode(store: MemoryStore, sessionId: string, index: n
       usefulnessScore: 0.1,
       source: "auto_extract",
       sticky: true,
-      ttlDays: 30,
+      ttlDays,
       tags: ["contexthistory", `sess:${sessionId}`],
       metadata: { sessionId, historyIndex: index, kind: "context-history" },
       summary: `Archived context history for session ${sessionId} (part ${index})`,
@@ -231,6 +238,7 @@ export async function archiveOneMessage(
   sessionId: string,
   target: { messageId: string; topic: string; description: string },
   msg: FetchedMessage,
+  ttlDays: number = DEFAULT_HISTORY_TTL_DAYS,
 ): Promise<{ msgRef: string; label: string; chars: number }> {
   let messageEntry = formatMessageEntry(msg);
   if (!messageEntry) {
@@ -249,7 +257,7 @@ export async function archiveOneMessage(
     topic: target.topic,
     description: target.description,
     messageEntry,
-  });
+  }, ttlDays);
   await appendToRegistry(store, sessionId, {
     ref: msgRef,
     msgId: target.messageId,

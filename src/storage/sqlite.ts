@@ -8,6 +8,7 @@ export { extractLinks, embeddingToBlob, blobToEmbedding, tokenize, withRetry, wi
 import type { MemoryNode, MemoryScope, MemoryNodeLevel, MemoryNodeType, MemoryCategory, SearchIntent, TaskIntent, CreateNodeInput, FractalStats, FractalRetrievalResult } from "./types";
 import { bumpNodeIntentVector } from "./queries/node-intent";
 import type { MemoryStore } from "../domain/ports/MemoryStore";
+import type { OrphanIndexPurgeResult } from "../domain/ports/MaintenanceStore";
 import type { SearchResult, SearchFilter, BM25SearchOptions, TextSearchOptions } from "../domain/ports/SearchStore";
 import { queryListNodes, queryListProjectNames, queryGetNodeByLabel, queryGetNodeByLabelFull, queryGetNodeByPrefix, queryGetNodesByIds, queryGetNodesByLabels, queryCreateNode, queryUpdateNode, queryDeleteNode } from "./queries/nodes";
 import { querySearchText, querySearchBM25 } from "./queries/node-search";
@@ -17,7 +18,7 @@ import { updateBM25Index, removeBM25Index } from "./queries/search-helpers";
 import { CompressionHelper, COMPRESSION_LEVELS } from "./summarization";
 export { CompressionHelper, COMPRESSION_LEVELS };
 import { getExpiredNodes as getExpiredNodesFn, deleteExpiredNodes as deleteExpiredNodesFn, pruneNodes as pruneNodesFn } from "./expiration";
-import { backfillLinks as backfillLinksFn, backfillBinaryEmbeddingsAndBM25 as backfillBinaryEmbeddingsAndBM25Fn, backfillSupertype as backfillSupertypeFn, rebuildHNSWIndex as rebuildHNSWIndexFn } from "./maintenance";
+import { backfillLinks as backfillLinksFn, backfillBinaryEmbeddingsAndBM25 as backfillBinaryEmbeddingsAndBM25Fn, backfillSupertype as backfillSupertypeFn, rebuildHNSWIndex as rebuildHNSWIndexFn, purgeOrphanIndexRows as purgeOrphanIndexRowsFn } from "./maintenance";
 import { searchByEmbedding as searchByEmbeddingFn, detectTopicBoundaries as detectTopicBoundariesFn, drilldownQuery as drilldownQueryFn, getDrilldownPath as getDrilldownPathFn } from "./search";
 import type { RankWeights } from "../application/ranking/weights";
 import { retrieveFractal as retrieveFractalFn, getFractalStats as getFractalStatsFn } from "./navigation";
@@ -272,6 +273,10 @@ class SqliteMemoryStore implements MemoryStore {
 
   async rebuildHNSWIndex(scope?: MemoryScope | "all"): Promise<void> {
     return rebuildHNSWIndexFn((s) => this.getDb(s), scope);
+  }
+
+  async purgeOrphanIndexRows(): Promise<OrphanIndexPurgeResult> {
+    return purgeOrphanIndexRowsFn(await this.getDb());
   }
 
   async searchByEmbedding(

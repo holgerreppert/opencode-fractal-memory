@@ -21,6 +21,7 @@ import { allFlaggedCandidate } from "../application/context-compression/candidat
 import { MEDIUM_PRIORITY_TOKENS } from "../application/context-compression/thresholds";
 import {
   MAX_HISTORY_NODE_CHARS,
+  DEFAULT_HISTORY_TTL_DAYS,
   type FetchedMessage,
   formatMessageEntry,
   archiveOneMessage,
@@ -298,7 +299,7 @@ export function createContextCompressTool(store: MemoryStore, session: SessionAp
             messageId: target.messageId,
             topic: target.topic ?? topic,
             description: target.description,
-          }, msg);
+          }, msg, ccConfig?.historyTtlDays ?? DEFAULT_HISTORY_TTL_DAYS);
           done.push(target.messageId);
           perMsg.push({ msgRef: archived.msgRef, nodeLabel: archived.label, description: target.description });
         }
