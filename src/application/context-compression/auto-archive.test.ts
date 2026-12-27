@@ -8,7 +8,7 @@ import { createSqliteMemoryStore } from "../../storage/sqlite";
 import { forgetCompressSession } from "./state";
 import type { MemoryStore } from "../../storage/sqlite";
 import type { MemConfig } from "../../infrastructure/config/config";
-import type { SessionApi } from "../../plugin/session-api";
+import type { SessionApi } from "../../domain/ports/SessionApi";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";

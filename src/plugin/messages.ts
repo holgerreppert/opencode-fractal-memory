@@ -7,41 +7,11 @@
  * not each re-implement the mapping.
  */
 
-import type { MessagePart } from "./hooks/types";
+import type { SessionMessage, SessionMessagePart } from "../domain/ports/Messages";
 
-/** A normalized message part. */
-export interface SessionMessagePart extends MessagePart {
-  type: string;
-  text?: string | undefined;
-  name?: string | undefined;
-  input?: unknown;
-  isError?: boolean | undefined;
-  /**
-   * Tool-part state ({output, input, error}) — the payloads partPayloadText
-   * sizes. The projection used to drop it, so tool outputs were invisible to
-   * every consumer of session.messages() (archivecontext floors,
-   * memory_session_messages) while the transform view measured them fine:
-   * the two sides then disagreed about the same message (Bug 3/8, 2026-12-17
-   * report). Passed through verbatim; consumers must type-narrow.
-   */
-  state?: { output?: unknown; input?: unknown; error?: unknown } | undefined;
-}
-
-/** A normalized session message. */
-export interface SessionMessage {
-  id: string;
-  role: string;
-  type?: string;
-  /** Concatenated text of the message. */
-  text: string;
-  /** The runtime's token usage for the message, when it reports one. */
-  tokens?: unknown;
-  cost?: number | undefined;
-  model?: string | undefined;
-  agent?: string | undefined;
-  created?: number | undefined;
-  parts: SessionMessagePart[];
-}
+// Contracts live in domain (application must not import the plugin layer) —
+// re-exported here so plugin-internal importers are unchanged.
+export type { SessionMessage, SessionMessagePart } from "../domain/ports/Messages";
 
 type Raw = Record<string, unknown>;
 

@@ -1,6 +1,6 @@
 import { tokenize } from "../../storage/sqlite";
 import { memLog } from "../../logging";
-import type { ModelRef, SessionApi } from "../../plugin/session-api";
+import type { ModelRef, SessionApi } from "../../domain/ports/SessionApi";
 
 export interface Candidate {
   id: string;

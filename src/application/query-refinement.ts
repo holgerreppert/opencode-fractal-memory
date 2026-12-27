@@ -1,4 +1,4 @@
-import type { ModelRef, SessionApi } from "../plugin/session-api";
+import type { ModelRef, SessionApi } from "../domain/ports/SessionApi";
 
 const REWRITE_PROMPT = `You are a memory retrieval query rewriter.
 Given the original search query and the user's reasoning context, rewrite the query to improve memory retrieval results.

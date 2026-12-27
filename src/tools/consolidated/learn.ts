@@ -8,7 +8,7 @@ import { MemoryExtractPatterns } from "../compress";
 import { MemoryDashboard } from "../dashboard";
 import { MemoryTemporalEdges } from "../temporal";
 import type { ToolDefinition } from "../define-tool";
-import type { SessionApi } from "../../plugin/session-api";
+import type { SessionApi } from "../../domain/ports/SessionApi";
 import { TOOL_INSTRUCTIONS } from "../tool-instructions";
 
 const SUGGESTIONS: Record<string, string> = {

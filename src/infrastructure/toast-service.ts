@@ -1,5 +1,5 @@
 import { memLog } from "../logging";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 
 export type ToastVariant = "info" | "success" | "warning" | "error";
 

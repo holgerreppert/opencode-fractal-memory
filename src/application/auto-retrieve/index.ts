@@ -10,7 +10,7 @@ import {
 import { parseCandidates } from "./candidates";
 import type { MemConfig } from "../../infrastructure/config/config";
 import type { MemoryStore } from "../../storage/sqlite";
-import type { SessionApi } from "../../plugin/session-api";
+import type { SessionApi } from "../../domain/ports/SessionApi";
 import { unionCandidates, wideRetrieve, resolveOrdered } from "./phase4";
 
 import { computeGate } from "../gate";

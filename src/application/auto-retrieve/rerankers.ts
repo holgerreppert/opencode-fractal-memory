@@ -1,5 +1,5 @@
 import { fallbackScore, llmJudgeScore, type Candidate } from "./scoring";
-import type { ModelRef, SessionApi } from "../../plugin/session-api";
+import type { ModelRef, SessionApi } from "../../domain/ports/SessionApi";
 import { rerankDocuments } from "../../infrastructure/llm/ollama";
 import type { MemConfig } from "../../infrastructure/config/config";
 

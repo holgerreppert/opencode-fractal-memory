@@ -1,7 +1,7 @@
 import type { MemoryNode, MemoryNodeLevel } from "../types";
 import { cosineSimilarity } from "../../math";
 import { memLog } from "../../logging";
-import type { SessionApi } from "../../plugin/session-api";
+import type { SessionApi } from "../../domain/ports/SessionApi";
 import {
   generateSummary,
   generateStructuredSummary,

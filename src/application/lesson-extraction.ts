@@ -2,7 +2,7 @@ import type { MemoryStore } from "../storage/sqlite";
 import { memLog } from "../logging";
 import { inferSubtask } from "./subtask";
 import { classifyExtraction } from "./dream-rsi/exploration-rules";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 
 export interface AutoLessonsConfig {
   enabled: boolean;

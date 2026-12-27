@@ -6,7 +6,7 @@ import {
   partTypeChars,
   type SizableMessage,
 } from "../application/context-compression/message-size";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 import { TOOL_INSTRUCTIONS } from "./tool-instructions";
 
 const SNIPPET_MAX = 200;

@@ -6,24 +6,10 @@
  * no handler needs to know which runtime it runs under.
  */
 
-/** A message part as the plugin's message handlers see it. */
-export interface MessagePart {
-  type?: string | undefined;
-  text?: string | undefined;
-  tokens?: unknown;
-  [key: string]: unknown;
-}
-
-/** A message as the plugin's message handlers see it. */
-export interface MessageView {
-  id?: string | undefined;
-  role?: string | undefined;
-  type?: string | undefined;
-  tokens?: unknown;
-  synthetic?: boolean | undefined;
-  metadata?: Record<string, unknown> | undefined;
-  parts: MessagePart[];
-}
+// Message contracts live in domain (application must not import this layer) —
+// re-exported here so plugin-internal importers are unchanged.
+export type { MessagePart, MessageView } from "../../domain/ports/Messages";
+import type { MessagePart, MessageView } from "../../domain/ports/Messages";
 
 /** Tool execution, before the tool runs. Mutating `args` changes the call. */
 export interface ToolBeforeEvent {

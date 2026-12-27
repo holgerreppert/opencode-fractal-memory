@@ -7,7 +7,7 @@ import { generateEmbeddingWithSegments } from "./llm/embeddings";
 import { ensureModels, ensureAgentFiles, ensureCommandFiles } from "../ensure-models";
 import { createAutoRetrieveHook } from "../application";
 import { runHistorySweep } from "../application/context-compression/sweep";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 import { startManagementServer } from "../management-server";
 import { SEED_NODES } from "../seed-nodes";
 import { memLog, setLogLevel } from "../logging";

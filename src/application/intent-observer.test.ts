@@ -2,7 +2,7 @@ import { describe, test, expect } from "bun:test";
 import { extractIntentLine, extractIntentLines, captureRoundIntent, captureSessionIntent } from "./intent-observer";
 import { consumeIntentNudge } from "./intent-nudge";
 import type { MemoryStore } from "../storage/sqlite";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 import type { SessionMessage } from "../plugin/messages";
 
 function msg(role: string, text: string, id: string): SessionMessage {

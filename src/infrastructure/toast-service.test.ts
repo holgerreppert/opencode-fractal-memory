@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ToastService } from "./toast-service";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 
 /** A session API that records the messages the service adds. */
 function makeSession() {

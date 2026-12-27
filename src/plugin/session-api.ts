@@ -8,34 +8,13 @@
  */
 
 import { memLog } from "../logging";
-import { projectMessages, type SessionMessage } from "./messages";
+import { projectMessages } from "./messages";
+import type { SessionMessage } from "../domain/ports/Messages";
 
-/** A model reference, as the runtime names models. */
-export interface ModelRef {
-  providerID: string;
-  id: string;
-}
-
-export interface SessionApi {
-  /** The messages of a session, normalized for the plugin. */
-  messages(input: { sessionID: string }): Promise<SessionMessage[]>;
-  /** Add a message to a session. */
-  prompt(input: { sessionID: string; text: string }): Promise<unknown>;
-  /** Add a message to a session without triggering an agent reply. */
-  synthetic(input: { sessionID: string; text: string }): Promise<unknown>;
-  /** Generate text with a model, without creating a session or using tools. */
-  generate(input: { model: ModelRef; prompt: string }): Promise<string | undefined>;
-  /**
-   * The model a session most recently replied with.
-   *
-   * Scans the session's messages newest-first for the first message that
-   * records a model — the same model the session itself is using — so one-shot
-   * summarization calls (work capture, lessons, distillation) need no model
-   * config. Undefined when the session has no assistant message yet or the id
-   * is unusable, in which case callers skip the LLM pass gracefully.
-   */
-  lastModel(sessionID: string): Promise<ModelRef | undefined>;
-}
+// Contract lives in domain (application/tools/storage must not import the
+// plugin layer) — re-exported here so plugin-internal importers are unchanged.
+export type { SessionApi, ModelRef } from "../domain/ports/SessionApi";
+import type { SessionApi, ModelRef } from "../domain/ports/SessionApi";
 
 interface SessionDomain {
   context?: (input: { sessionID: string }) => Promise<unknown>;

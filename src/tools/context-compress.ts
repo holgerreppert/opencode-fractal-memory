@@ -26,7 +26,7 @@ import {
   formatMessageEntry,
   archiveOneMessage,
 } from "../application/context-compression/archive-core";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 
 // Bug 2 (2026-12-17 report): the allFlagged floor IS the digest's flag
 // threshold — one shared constant, so "one allFlagged call when flagged"

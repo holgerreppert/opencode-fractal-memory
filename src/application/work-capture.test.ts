@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { captureSessionWork } from "./work-capture";
 import type { MemoryStore } from "../storage/sqlite";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 
 const CONFIG = { enabled: true, minEdits: 1, useLlm: false, maxPerSession: 3 };
 

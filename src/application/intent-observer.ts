@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { MemoryStore } from "../storage/sqlite";
-import type { SessionApi } from "../plugin/session-api";
-import type { SessionMessage } from "../plugin/messages";
+import type { SessionApi } from "../domain/ports/SessionApi";
+import type { SessionMessage } from "../domain/ports/Messages";
 import { classifyIntent } from "../domain/ranking/intent-dist";
 import { markIntentNudgePending } from "./intent-nudge";
 

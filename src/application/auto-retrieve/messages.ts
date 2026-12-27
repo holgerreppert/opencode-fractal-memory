@@ -1,4 +1,4 @@
-import type { MessagePart, MessageView } from "../../plugin/hooks/types";
+import type { MessagePart, MessageView } from "../../domain/ports/Messages";
 
 /** A message part as the plugin's analysis helpers see it. */
 export type Part = MessagePart;

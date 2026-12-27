@@ -2,7 +2,7 @@ import { tool } from "../tools/define-tool";
 import type { MemoryStore } from "../storage/sqlite";
 import { estimateTokens } from "../infrastructure/llm/embeddings";
 import { CONTEXT_LIMIT, wrapWithTracking } from "./shared";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 
 export function MemorySessionStats(store: MemoryStore) {
   const t = tool({

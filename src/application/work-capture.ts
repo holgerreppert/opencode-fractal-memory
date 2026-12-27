@@ -1,7 +1,7 @@
 import type { MemoryStore } from "../storage/sqlite";
 import { memLog } from "../logging";
 import { inferSubtask } from "./subtask";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 
 export interface AutoCaptureConfig {
   enabled: boolean;

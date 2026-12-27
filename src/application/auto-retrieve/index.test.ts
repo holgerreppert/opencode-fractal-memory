@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createAutoRetrieveHook } from "./index";
 import type { MemoryStore } from "../../storage/sqlite";
 import type { MemConfig } from "../../infrastructure/config/config";
-import type { SessionApi } from "../../plugin/session-api";
+import type { SessionApi } from "../../domain/ports/SessionApi";
 import type { MessageView } from "../../plugin/hooks/types";
 
 function makeConfig(): MemConfig {

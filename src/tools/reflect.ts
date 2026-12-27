@@ -2,7 +2,7 @@ import { tool } from "../tools/define-tool";
 import type { MemoryStore } from "../storage/sqlite";
 import { wrapWithTracking } from "./shared";
 import { memLog } from "../logging";
-import type { SessionApi } from "../plugin/session-api";
+import type { SessionApi } from "../domain/ports/SessionApi";
 
 export function MemoryReflect(store: MemoryStore, client?: SessionApi | undefined) {
   const t = tool({

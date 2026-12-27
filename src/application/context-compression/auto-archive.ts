@@ -18,7 +18,7 @@
 // Output is one digest line in the log — no user-facing narration (P5).
 import type { MemoryStore } from "../../storage/sqlite";
 import type { MemConfig } from "../../infrastructure/config/config";
-import type { SessionApi } from "../../plugin/session-api";
+import type { SessionApi } from "../../domain/ports/SessionApi";
 import { memLog } from "../../logging";
 import { getCompressState, rebuildCompressState } from "./state";
 import { estimateMessageTokens, realMessageTokens, partPayloadText, type SizableMessage } from "./message-size";
