@@ -12,7 +12,6 @@ import { createToolMap } from "./tools";
 import { memLog, perfNow } from "../logging";
 import { resetInjectionLedger } from "../application/injection-visibility";
 import { stopManagementServer, ensureManagementServer } from "../management-server";
-import { setupJournal } from "./init";
 import { createJournalStore } from "../application/journal";
 import { ToastService } from "../infrastructure/toast-service";
 import { incrementTurn } from "../application/re-read-elimination";
@@ -133,7 +132,6 @@ async function createCore(directory: string, session: SessionApi): Promise<Core>
   memLog("info", "init", "Background initialization scheduled", { durationMs: perfNow() - t });
 
   t = perfNow();
-  const journalTools = await setupJournal(directory, memConfig);
   const journalStore = memConfig.journal?.enabled ? createJournalStore() : null;
   const journalCtx = { directory, model: "", provider: "" };
   memLog("info", "init", "Journal setup completed", { durationMs: perfNow() - t });
@@ -157,7 +155,7 @@ async function createCore(directory: string, session: SessionApi): Promise<Core>
     currentSessionId,
     directory,
   );
-  const toolMap = createToolMap(store, journalTools, session, journalStore, journalCtx, memConfig, toastService, directory);
+  const toolMap = createToolMap(store, session, journalStore, journalCtx, memConfig, toastService, directory);
 
   memLog("info", "init", "Plugin initialization completed", { totalDurationMs: perfNow() - t0 });
 

@@ -21,7 +21,6 @@ import { TOOL_INSTRUCTIONS } from "../tools/tool-instructions";
 
 export function createToolMap(
   store: MemoryStore,
-  journalTools: Record<string, ToolDefinition>,
   session: SessionApi,
   journalStore: JournalStore | null,
   journalCtx: JournalContext,

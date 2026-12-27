@@ -13,9 +13,10 @@
  * plus the two MCP-server tools that carry their own text (mcp_memory,
  * mcp_graph). The MCP `expand` tool reuses `expand` here directly.
  *
- * NOT included: describes on internal handler factories (core.ts, search.ts,
- * stats.ts, …). Those tools are never registered with the runtime, so their
- * text never reaches the model — they are developer documentation only.
+ * NOT included: describes on internal handler factories (core.ts, journal.ts,
+ * search.ts, stats.ts, …). Those handlers are dispatched by the consolidated
+ * tools above — their `description`/`describe` fields are never registered, so
+ * their text never reaches the model; it is developer documentation only.
  *
  * Editing rules:
  *   - One commented section per tool; keep the comment honest about WHEN the
