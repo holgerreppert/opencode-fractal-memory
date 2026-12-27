@@ -93,7 +93,7 @@ ${entry.topic}: ${entry.summary}
 
 [${entry.blockId}] "${entry.summary}" — full content saved as ${entry.label} — memory(mode="fetch", label="${entry.label}")
 [registry] all archived messages for this session: memory(mode="fetch", label="contexthistory:index:${sessionId}")
-${config.injectionVisibility?.enabled === false ? "" : `[memory-plugin:context-compress] archived as ${entry.label} (msg ${entry.blockId})`}`,
+${injectionMarker(config, "context-compress", `archived as ${entry.label} (msg ${entry.blockId})`)}`,
       }],
     };
     out.push(synthetic as TransformMessage);
@@ -101,6 +101,11 @@ ${config.injectionVisibility?.enabled === false ? "" : `[memory-plugin:context-c
   }
   if (replaced > 0 || deleted > 0) {
     memLog("debug", "context-compress", "Pruned messages replaced in transform", { sessionId, replaced, deleted });
+  }
+  // Visibility: synthetic placeholders ARE injections (they add messages to
+  // the model's view) — record them so the per-turn digest sees them too.
+  if (replaced > 0) {
+    recordInjection(config, "context-compress", `pruned ${replaced} message${replaced === 1 ? "" : "s"} into archive placeholders`);
   }
   return out;
 }
@@ -148,11 +153,12 @@ function buildNudgeLine(
   nudgeSeen: Set<string>,
   pressureThreshold: number,
   archivedCount: number,
+  config: MemConfig,
   store?: MemoryStore,
   sessionId?: string,
   registryCitation?: { count: number; label: string } | null,
-  configPaused?: boolean,
 ): string | null {
+  const configPaused = config.contextCompression?.archivingPaused ?? false;
   const state = sessionId ? getCompressState(sessionId) : null;
   const high: string[] = [];
   const medium: string[] = [];
@@ -230,8 +236,11 @@ function buildNudgeLine(
   // pointers disappeared. The registry survives; cite it.
   const archivedShown = registryCitation && registryCitation.count > archivedCount ? registryCitation.count : archivedCount;
   const citationStr = registryCitation ? ` | → memory(fetch, "${registryCitation.label}")` : "";
-  const dashboard =
-    `[memory-plugin:context-compress] context ${pressurePct}% | ${high.length + medium.length} msg >${MEDIUM_PRIORITY_TOKENS.toLocaleString()} tok | largest ${largestStr} | archived ${archivedShown}${citationStr}`;
+  // Marker goes through injectionMarker so markers/enabled flags are honored;
+  // when visibility is off the line still shows (proprioception) minus prefix.
+  const dashboardBody =
+    `context ${pressurePct}% | ${high.length + medium.length} msg >${MEDIUM_PRIORITY_TOKENS.toLocaleString()} tok | largest ${largestStr} | archived ${archivedShown}${citationStr}`;
+  const dashboard = injectionMarker(config, "context-compress", dashboardBody) || dashboardBody;
   // Persist a pressure sample for the management app's Context tab (pressure
   // history chart). Fire-and-forget — never block the transform.
   if (store && sessionId && typeof store.recordContextPressure === "function") {
@@ -338,7 +347,7 @@ export function createContextCompressTransformHandler(
       // compaction has summarized the in-conversation pointers away.
       let registryCitation: { count: number; label: string } | null = null;
       registryCitation = await readRegistryCitation(store, sessionId);
-      const nudge = buildNudgeLine(pruned, compressedIds, nudgeSeen, ccConfig?.nudgePressureThreshold ?? 0.6, state.blocks.size, store, sessionId, registryCitation, ccConfig?.archivingPaused ?? false);
+      const nudge = buildNudgeLine(pruned, compressedIds, nudgeSeen, ccConfig?.nudgePressureThreshold ?? 0.6, state.blocks.size, config, store, sessionId, registryCitation);
       if (nudge) {
         const lastUserIdx = [...pruned].reverse().findIndex((m) => m.role === "user");
         if (lastUserIdx >= 0) {
