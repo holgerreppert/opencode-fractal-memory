@@ -4,6 +4,7 @@ import { compressTestOutput } from "./strategies/test";
 import { compressGrep } from "./strategies/grep";
 import { compressGitStatus, compressGitLog, compressGitDiff, compressGitPush, compressGitCommit, compressGitAdd, compressGitPull } from "./strategies/git";
 import { compressGeneric } from "./strategies/generic";
+import { getCommandPrefix } from "./utils/text";
 
 const TEST_PREFIX = /^(npm test|bun test|pnpm test|yarn test|vitest|jest|pytest|go test|cargo test)/;
 const TRUNCATE_FAMILIES = /^(cat |head |tail |find |docker)/;
@@ -27,10 +28,21 @@ export interface CompressStrategy {
   readonly compress: (ctx: StrategyContext) => string | null;
 }
 
-function gitQuick(ctx: StrategyContext, fn: (raw: string) => string): string | null {
-  return fn(ctx.raw);
-}
+// git push/commit/add/pull share ONE registry entry ("git-quick" — the metrics
+// label they've always reported under). They used to be four separate entries
+// with the same id; matches() and compress() now dispatch off this table
+// instead (prefix semantics identical — getCommandPrefix is what pipeline
+// passes to matches, so re-deriving it here sees the same string).
+const GIT_QUICK: Array<[RegExp, (raw: string) => string | null]> = [
+  [/^git push\b/, compressGitPush],
+  [/^git commit\b/, compressGitCommit],
+  [/^git add\b/, compressGitAdd],
+  [/^git pull\b/, compressGitPull],
+];
 
+/** NOTE: `generic` is NOT a registry id — it is the pipeline's fallback label
+ * (pipeline.ts applies compressGeneric when no entry accepts or the match is
+ * rejected for net loss). The registry holds the entry-specific strategies. */
 export function createStrategyRegistry(): CompressStrategy[] {
   return [
     {
@@ -65,23 +77,12 @@ export function createStrategyRegistry(): CompressStrategy[] {
     },
     {
       id: "git-quick",
-      matches: (prefix) => /^git push\b/.test(prefix),
-      compress: (ctx) => gitQuick(ctx, compressGitPush),
-    },
-    {
-      id: "git-quick",
-      matches: (prefix) => /^git commit\b/.test(prefix),
-      compress: (ctx) => gitQuick(ctx, compressGitCommit),
-    },
-    {
-      id: "git-quick",
-      matches: (prefix) => /^git add\b/.test(prefix),
-      compress: (ctx) => gitQuick(ctx, compressGitAdd),
-    },
-    {
-      id: "git-quick",
-      matches: (prefix) => /^git pull\b/.test(prefix),
-      compress: (ctx) => compressGitPull(ctx.raw),
+      matches: (prefix) => GIT_QUICK.some(([re]) => re.test(prefix)),
+      compress: (ctx) => {
+        const prefix = getCommandPrefix(ctx.cmd);
+        const hit = GIT_QUICK.find(([re]) => re.test(prefix));
+        return hit ? hit[1](ctx.raw) : null;
+      },
     },
     {
       id: "truncate",

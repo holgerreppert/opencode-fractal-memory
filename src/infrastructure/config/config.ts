@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { z } from "zod";
 import { memLog } from "../../logging";
 import { DEFAULT_RRF_K } from "../../domain/ranking/pipeline";
+import type { PerToolMap } from "../../application/command-compression/config";
 
 export interface MemConfig {
   maxInjectionTokens: number;
@@ -45,7 +46,7 @@ export interface MemConfig {
     keepNames: number;
     keepRows: number;
     essentialColumns: Record<string, string[]>;
-    perTool?: Record<string, { maxTokens?: number; strategy?: "error-first" | "names" | "json-sample" | "generic"; errorThreshold?: number }>;
+    perTool?: PerToolMap;
     ollamaExtraction?: {
       enabled: boolean;
       baseUrl: string;

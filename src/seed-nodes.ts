@@ -329,7 +329,7 @@ Every \`memory_set\`/\`memory(mode="set")\` MUST include:
     content: `Command Compression Feature
 tag: rule:feature
 
-Bash command output may be compressed via one of 7 strategies (ls, test, grep, git-status, git-log, git-diff, git-quick, truncate, generic). The first line shows the compression strategy and savings. Original output is preserved on non-zero exit. View stats at management app → Compress tab.`,
+Bash command output may be compressed via one of 9 strategies (ls, test, grep, git-status, git-log, git-diff, git-quick, truncate, generic). The first line shows the compression strategy and savings. Original output is preserved on non-zero exit. View stats at management app → Compress tab.`,
   },
   {
     label: "rule:feature:auto-retrieve",
@@ -1617,7 +1617,7 @@ As of npm v12 (July 2026), \`--ignore-scripts\` is the default — \`postinstall
     tag: "rule:feature",
     type: "rule",
     summary: "Bash tool output may be compressed. First line shows [Compressed via <strategy>]. Full output on non-zero exit. Use ! to bypass.",
-    content: `Bash command output may be compressed via one of 7 strategies (ls, test, grep, git-status, git-log, git-diff, git-quick, truncate, generic). The first line shows [Compressed via <strategy> — original: N chars, now: M chars]. Full output is preserved on non-zero exit (tee mode). View stats at management app → Compress tab.`,
+    content: `Bash command output may be compressed via one of 9 strategies (ls, test, grep, git-status, git-log, git-diff, git-quick, truncate, generic). The first line shows [Compressed via <strategy> — original: N chars, now: M chars]. Full output is preserved on non-zero exit (tee mode). View stats at management app → Compress tab.`,
   },
   {
     label: "rule:feature:auto-retrieve",

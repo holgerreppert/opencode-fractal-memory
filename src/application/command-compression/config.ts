@@ -23,10 +23,20 @@ export interface CompressConfig {
   keepNames?: number;
   keepRows?: number;
   essentialColumns?: Record<string, string[]>;
-  perTool?: Record<string, { maxTokens?: number; strategy?: "error-first" | "names" | "json-sample" | "generic"; errorThreshold?: number }>;
+  perTool?: PerToolMap;
 }
 
-export const DEFAULT_PER_TOOL: Record<string, { maxTokens: number; strategy: "error-first" | "names" | "json-sample" | "generic"; errorThreshold: number }> = {
+/** One per-tool override entry — the SINGLE definition of this shape
+ * (MemConfig in infrastructure/config/config.ts imports it too; the type had
+ * been copied verbatim in both files). */
+export type PerToolEntry = {
+  maxTokens?: number;
+  strategy?: "error-first" | "names" | "json-sample" | "generic";
+  errorThreshold?: number;
+};
+export type PerToolMap = Record<string, PerToolEntry>;
+
+export const DEFAULT_PER_TOOL: Record<string, Required<PerToolEntry>> = {
   "test": { maxTokens: 2500, strategy: "error-first", errorThreshold: 500 },
   "bun test": { maxTokens: 2500, strategy: "error-first", errorThreshold: 500 },
   "pytest": { maxTokens: 2500, strategy: "error-first", errorThreshold: 500 },
