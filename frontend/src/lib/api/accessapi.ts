@@ -16,6 +16,7 @@ export async function fetchJson<T>(path: string, opts: FetchOpts = {}): Promise<
 // Add wrappers as needed; keep centralized — no direct fetch in Svelte components per fact:svelte-stack
 export const api = {
 	health: () => fetchJson<{ ok: boolean }>(`/api/system/health`),
+	scopes: () => fetchJson<Array<{ scope: string; projectName: string | null }>>(`/api/scopes`),
 	listNodes: (params: Record<string, string> = { scope: 'all', limit: '200' }) => {
 		const qs = new URLSearchParams(params).toString();
 		return fetchJson<{ nodes: unknown[] }>(`/api/nodes${qs ? `?${qs}` : ''}`);

@@ -59,8 +59,7 @@ class NodesStore {
 
   async loadScopes() {
     try {
-      const res: any = await fetch('/api/scopes').then((r) => r.json());
-      this.availableScopes = (res?.scopes ?? res ?? []) as { scope: string; projectName: string | null }[];
+      this.availableScopes = await api.scopes();
       Logger.debug('[scopes] loaded', this.availableScopes);
     } catch (e) { Logger.warn('[scopes] failed', e); }
   }
