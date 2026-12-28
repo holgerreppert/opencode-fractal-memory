@@ -67,6 +67,12 @@ function handleSystemHealth(): Response {
 }
 
 function handleShutdown(): Response {
-  setTimeout(() => process.exit(0), 100);
-  return jsonResponse({ ok: true, message: "shutting down" });
+  const isStandalone = process.env.MGMT_STANDALONE === "1";
+  if (isStandalone) {
+    setTimeout(() => process.exit(0), 100);
+  } else {
+    // in-process fallback: do NOT exit the host opencode process
+    memLog("info", "mgmt", "shutdown: in-process mode; no-op (host remains running)");
+  }
+  return jsonResponse({ ok: true, message: isStandalone ? "shutting down" : "shutdown suppressed in in-process mode" });
 }

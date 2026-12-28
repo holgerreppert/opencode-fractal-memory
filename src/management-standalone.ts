@@ -46,7 +46,11 @@ function unlinkOwnPidFile(): void {
 
 process.on("exit", unlinkOwnPidFile);
 
-const store = createSqliteMemoryStore(projectDir);
+// Separate process/connection, SAME database file as the plugin: scopeDbPath
+// ignores the project dir and returns the global memory.db (WAL + busy_timeout
+// make the concurrent handles safe). MGMT_GLOBAL_DB_PATH threads a non-default
+// path from the spawner so both sides can never diverge (audit #11).
+const store = createSqliteMemoryStore(projectDir, process.env.MGMT_GLOBAL_DB_PATH || undefined);
 
 const router = new Router();
 registerRoutes(router, store);

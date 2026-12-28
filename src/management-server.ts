@@ -12,6 +12,9 @@ interface ManagementConfig {
   enabled: boolean;
   port: number;
   publicDir?: string;
+  /** Non-default global DB path — passed to the child so the dashboard opens
+   * the SAME database the plugin writes (audit #11 latent divergence). */
+  globalDbPath?: string;
 }
 
 let activeProcess: import("bun").Subprocess | null = null;
@@ -171,6 +174,8 @@ async function sendWebResponse(res: http.ServerResponse, webRes: Response): Prom
 
 function startInProcess(directory: string, port: number, publicDirOverride?: string): void {
   try {
+    // Same DB file as the plugin (WAL-shared); only reached when neither bun
+    // nor node binaries are spawnable. See startManagementServer's note (audit #11).
     const store = createSqliteMemoryStore(directory);
     serverStore = store;
 
@@ -225,7 +230,7 @@ function startInProcess(directory: string, port: number, publicDirOverride?: str
   }
 }
 
-function trySpawnSubprocess(interpreterPath: string, standalonePath: string, directory: string, port: number, label: string, publicDir?: string): boolean {
+function trySpawnSubprocess(interpreterPath: string, standalonePath: string, directory: string, port: number, label: string, publicDir?: string, globalDbPath?: string): boolean {
   try {
     memLog("info", "management", `Spawning with ${label}`, { interpreter: interpreterPath, script: standalonePath });
     const proc = Bun.spawn([interpreterPath, standalonePath], {
@@ -234,7 +239,12 @@ function trySpawnSubprocess(interpreterPath: string, standalonePath: string, dir
         MGMT_PORT: String(port),
         MGMT_PROJECT_DIR: directory,
         MGMT_PID_FILE: PID_FILE,
+        // Marks the child as the standalone dashboard: /api/shutdown may only
+        // process.exit() in THIS process (audit #11 — the same endpoint served
+        // from the in-process fallback would kill the host opencode).
+        MGMT_STANDALONE: "1",
         ...(publicDir ? { MGMT_PUBLIC_DIR: publicDir } : {}),
+        ...(globalDbPath ? { MGMT_GLOBAL_DB_PATH: globalDbPath } : {}),
       },
       cwd: directory,
       stdio: ["ignore", "pipe", "pipe"],
@@ -263,7 +273,7 @@ function trySpawnSubprocess(interpreterPath: string, standalonePath: string, dir
 export function ensureManagementServer(): void {
   memLog("info", "management", "ensureManagementServer called", { hasConfig: !!mgmtConfig, enabled: mgmtConfig?.enabled });
   if (mgmtConfig && mgmtConfig.enabled) {
-    startManagementServer(null, mgmtConfig.directory, {
+    startManagementServer(mgmtConfig.directory, {
       enabled: true,
       port: mgmtConfig.port,
       ...(mgmtConfig.publicDir ? { publicDir: mgmtConfig.publicDir } : {}),
@@ -271,8 +281,13 @@ export function ensureManagementServer(): void {
   }
 }
 
+// NOTE (audit #11): the dashboard is a SEPARATE process (or an in-process
+// fallback), so it constructs its own SQLite connection — a bun:sqlite handle
+// cannot cross a process boundary. That is NOT a second database: both sides
+// open the same file via scopeDbPath (~/.config/opencode/memory.db), made
+// safe for concurrent access by WAL + busy_timeout (storage/DbProvider.ts).
+// The plugin initializes/migrates/seeds before spawning.
 export function startManagementServer(
-  _store: unknown,
   directory: string,
   config: ManagementConfig,
 ): void {
@@ -301,6 +316,13 @@ export function startManagementServer(
   } catch (e) {
     memLog("debug", "management", "Shutdown request failed", { error: String(e) });
   }
+
+  // Record the config BEFORE setting spawnPending: the reuse guard above
+  // reads mgmtConfig, and spawnManagement only assigns it after
+  // waitForPortFree resolves — during that window a concurrent start saw
+  // mgmtConfig === null, took the "different port" branch and queued a
+  // SECOND spawn that raced the first (audit #11).
+  mgmtConfig = { enabled: config.enabled, port: config.port, directory, ...(config.publicDir ? { publicDir: config.publicDir } : {}) };
 
   // Wait for the port to actually free before spawning. Two opencode
   // processes (the background service + a direct run) can boot the plugin
@@ -351,13 +373,13 @@ function spawnManagement(directory: string, config: ManagementConfig): void {
   // Spawn chain: bun → node → in-process
   const bunPath = findBunBinary();
   if (bunPath) {
-    if (trySpawnSubprocess(bunPath, standalonePath, directory, config.port, "bun", config.publicDir)) return;
+    if (trySpawnSubprocess(bunPath, standalonePath, directory, config.port, "bun", config.publicDir, config.globalDbPath)) return;
   }
 
   const nodePath = findNodeBinary();
   if (nodePath) {
     memLog("info", "management", "bun not available, trying node", { nodePath });
-    if (trySpawnSubprocess(nodePath, standalonePath, directory, config.port, "node", config.publicDir)) return;
+    if (trySpawnSubprocess(nodePath, standalonePath, directory, config.port, "node", config.publicDir, config.globalDbPath)) return;
   }
 
   memLog("info", "management", "Neither bun nor node available as subprocess, starting in-process");

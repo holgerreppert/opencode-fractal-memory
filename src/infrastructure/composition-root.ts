@@ -18,6 +18,7 @@ export interface ApplicationContext {
   store: MemoryStore;
   memConfig: MemConfig;
   managementStarted: boolean;
+  globalDbPath?: string;
 }
 
 const HISTORY_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -131,7 +132,7 @@ async function initializeConfig(directory: string, memConfig: MemConfig): Promis
   setCacheConfig(memConfig.cacheSize, memConfig.cacheTTLHours);
 }
 
-function maybeStartManagement(store: MemoryStore, memConfig: MemConfig, directory: string): boolean {
+function maybeStartManagement(store: MemoryStore, memConfig: MemConfig, directory: string, globalDbPath?: string): boolean {
   const mgmtConfig = memConfig.management;
   if (mgmtConfig?.enabled !== true) {
     memLog("info", "init", "Management server disabled", { enabled: mgmtConfig?.enabled });
@@ -145,7 +146,7 @@ function maybeStartManagement(store: MemoryStore, memConfig: MemConfig, director
   const hasSvelteUi = fs.existsSync(svelteBuild) && fs.existsSync(path.join(svelteBuild, "index.html"));
   memLog("info", "init", "Starting management server", { port, directory, ui: hasSvelteUi ? "svelte" : "api-only" });
   try {
-    startManagementServer(store, directory, {
+    startManagementServer(directory, {
       enabled: true,
       port,
       ...(hasSvelteUi ? { publicDir: svelteBuild } : {}),
@@ -181,7 +182,7 @@ export async function createApplication(
   memLog("info", "init", "Cleaning up old middle-term captures");
   await cleanupMiddleTermCaptures(store).catch(() => { /* empty */ });
 
-  const managementStarted = maybeStartManagement(store, memConfig, directory);
+  const managementStarted = maybeStartManagement(store, memConfig, directory, globalDbPath);
 
   return { store, memConfig, managementStarted };
 }
