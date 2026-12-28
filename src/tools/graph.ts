@@ -3,6 +3,7 @@ import { getActiveGraph, ensureBackgroundGraph, buildGraph } from "../applicatio
 import { ensureGraphFresh } from "../application/graph/freshness";
 import type { CodeGraph } from "../application/graph/graph";
 import { callers, callees, callChain, searchNodes, explain, shortestPath, getFileContext } from "../application/graph/query";
+import type { SymbolRef } from "../application/graph/query";
 import { trackGraphTool } from "../application/graph/usage";
 import { memLog } from "../logging";
 import { wrapWithTracking } from "./shared";
@@ -33,9 +34,8 @@ function hasGraph(graph: CodeGraph | null): graph is CodeGraph {
   return graph !== null && graph.nodeCount() >= 10;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function formatSymbols(items: any[]): unknown[] {
-  return items.map((i: { name: string; file: string; line?: number; kind?: string }) => ({
+function formatSymbols(items: SymbolRef[]): unknown[] {
+  return items.map((i) => ({
     name: i.name,
     kind: i.kind ?? "unknown",
     file: i.file,
@@ -43,9 +43,8 @@ function formatSymbols(items: any[]): unknown[] {
   }));
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function formatCallResults(results: any[]): unknown[] {
-  return results.map((r: { caller: { name: string; file: string; line?: number; kind?: string }; callee: { name: string; file: string; line?: number; kind?: string } }) => ({
+function formatCallResults(results: Array<{ caller: SymbolRef; callee: SymbolRef }>): unknown[] {
+  return results.map((r) => ({
     caller: {
       name: r.caller.name,
       kind: r.caller.kind ?? "unknown",
@@ -189,7 +188,7 @@ export function executeGraphTool(params: GraphToolParams, root?: string): GraphT
 
 export function createGraphPluginTool(root?: string) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const t: any = tool({
+  const t = tool({
     description: TOOL_INSTRUCTIONS.graph.description,
     args: {
       relation: tool.schema
@@ -213,7 +212,7 @@ export function createGraphPluginTool(root?: string) {
       id: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.graph.args.id),
       limit: tool.schema.number().int().optional().describe(TOOL_INSTRUCTIONS.graph.args.limit),
     },
-    async execute(args: Record<string, unknown>) {
+    async execute(args) {
       // Freshness gate: hash-diff catch-up before querying (no-op when clean),
       // so shell/external mutations can't serve stale relations.
       await ensureGraphFresh(root);

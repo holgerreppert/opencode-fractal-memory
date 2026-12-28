@@ -2,6 +2,9 @@ import { describe, expect, test, beforeEach } from "bun:test";
 import { createCompactionHandler } from "./compaction";
 import { clearWorkingCache } from "../../application/cache";
 import type { MemoryStore } from "../../storage/sqlite";
+import type { MemoryNode, CreateNodeInput } from "../../domain/ports/MemoryStore";
+import type { TokenTrackingEntry } from "../../domain/ports/CompressionStore";
+import type { SessionApi, SessionMessage } from "../../domain/ports/SessionApi";
 import type { MemConfig } from "../../infrastructure/config/config";
 
 function makeStore(): MemoryStore & { created: Array<Record<string, unknown>>; recordedTokens: Array<Record<string, unknown>> } {
@@ -9,16 +12,16 @@ function makeStore(): MemoryStore & { created: Array<Record<string, unknown>>; r
   store.created = [];
   store.recordedTokens = [];
   store.listNodes = async () => [
-    { id: "a", label: "old:snapshot", content: "z".repeat(30_000), createdAt: new Date(Date.now() - 10_000) } as any,
-    { id: "b", label: "middle-term:old", content: "y".repeat(30_000), createdAt: new Date(Date.now() - 5_000) } as any,
-    { id: "c", label: "storedcontext:old", content: "x".repeat(30_000), createdAt: new Date(Date.now() - 2_000) } as any,
+    { id: "a", label: "old:snapshot", content: "z".repeat(30_000), createdAt: new Date(Date.now() - 10_000) } as unknown as MemoryNode,
+    { id: "b", label: "middle-term:old", content: "y".repeat(30_000), createdAt: new Date(Date.now() - 5_000) } as unknown as MemoryNode,
+    { id: "c", label: "storedcontext:old", content: "x".repeat(30_000), createdAt: new Date(Date.now() - 2_000) } as unknown as MemoryNode,
   ];
-  store.createNode = async (node: any) => {
+  store.createNode = async (node: CreateNodeInput) => {
     store.created.push(node);
-    return node;
+    return node as unknown as MemoryNode;
   };
   store.logInjectionMetrics = async () => {};
-  store.recordTokenUsage = async (entry: any) => {
+  store.recordTokenUsage = async (entry: TokenTrackingEntry) => {
     store.recordedTokens.push(entry);
   };
   return store;
@@ -34,11 +37,11 @@ beforeEach(() => {
 describe("createCompactionHandler capture caps", () => {
   test("no longer creates middle-term/storedcontext capture nodes (migrated to contexthistory)", async () => {
     const store = makeStore();
-    const handler = createCompactionHandler(store, CONFIG, {} as any);
+    const handler = createCompactionHandler(store, CONFIG, {} as unknown as SessionApi);
     const compact = handler["compaction"]!;
 
     const event = { sessionID: "compact-s1", context: [] as string[] };
-    await compact(event as any);
+    await compact(event);
 
     // Node capture was removed with the storedcontext retirement — the
     // compaction hook now only provides working-cache context + token usage.
@@ -56,12 +59,16 @@ describe("createCompactionHandler capture caps", () => {
         tokens: { input: 100, output: 50, reasoning: 10, cache: { read: 0, write: 0 } },
         metadata: { cost: 0.001 },
         parts: [],
-      }],
-    } as any);
+      }] as unknown as SessionMessage[],
+      prompt: async () => undefined,
+      synthetic: async () => undefined,
+      generate: async () => undefined,
+      lastModel: async () => undefined,
+    });
     const compact = handler["compaction"]!;
 
     const event = { sessionID: "compact-s2", context: [] as string[] };
-    await compact(event as any);
+    await compact(event);
 
     expect(store.created.length).toBe(0);
     expect(store.recordedTokens.length).toBe(1);

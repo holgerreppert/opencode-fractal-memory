@@ -128,7 +128,7 @@ export async function executeRefactorTool(params: RefactorToolParams, root?: str
 
 export function createRefactorTool(root?: string) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const t: any = tool({
+  const t = tool({
     description: TOOL_INSTRUCTIONS.refactor.description,
     args: {
       mode: tool.schema
@@ -151,7 +151,7 @@ export function createRefactorTool(root?: string) {
       verifyCommand: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.refactor.args.verifyCommand),
       backup: tool.schema.string().optional().describe(TOOL_INSTRUCTIONS.refactor.args.backup),
     },
-    async execute(args: Record<string, unknown>) {
+    async execute(args) {
       try {
         const result = await executeRefactorTool(args as unknown as RefactorToolParams, root);
         return { output: JSON.stringify(result, null, 2) };

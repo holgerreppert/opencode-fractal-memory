@@ -88,7 +88,7 @@ export function createSeedRulesHandler(
         const userKeywords = userMessage ? extractKeywords(userMessage) : new Set<string>();
 
         // Progressive rule disclosure: at high context pressure, strip non-essential rules
-        const pressureState = (globalThis as any).__pressureState as { phase: string; pct: number } | undefined;
+        const pressureState = (globalThis as Record<string, unknown>).__pressureState as { phase: string; pct: number } | undefined;
         const pressurePct = pressureState?.pct ?? 0;
         const minScoreForRules = pressurePct >= 95 ? 0.50 :
                                  pressurePct >= 85 ? 0.30 :

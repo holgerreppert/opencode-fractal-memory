@@ -21,9 +21,9 @@ export function analyze(graph: CodeGraph): AnalysisResult {
   const stats = { files: 0, symbols: 0, edges: graph.edgeCount(), communities: 0 };
   const communitySet = new Set<string>();
 
-  const g = graph.graph as any;
-  g.forEachNode((_id: string, attrs: any) => {
-    const n = attrs as unknown as NodeData;
+  const g = graph.graph;
+  g.forEachNode((_id, attrs) => {
+    const n = attrs;
     if (n.type === "file") stats.files++;
     else if (n.type === "symbol") stats.symbols++;
     if (n.community) communitySet.add(n.community);
@@ -31,7 +31,7 @@ export function analyze(graph: CodeGraph): AnalysisResult {
   stats.communities = communitySet.size;
 
   const degreeMap: { node: NodeData; degree: number }[] = [];
-  g.forEachNode((id: string, attrs: any) => {
+  g.forEachNode((id, attrs) => {
     const degree = g.degree(id);
     degreeMap.push({ node: attrs as unknown as NodeData, degree });
   });
@@ -39,7 +39,7 @@ export function analyze(graph: CodeGraph): AnalysisResult {
   const godNodes = degreeMap.slice(0, 10);
 
   const surprisingConnections: AnalysisResult["surprisingConnections"] = [];
-  g.forEachEdge((_key: string, attrs: any, source: string, target: string) => {
+  g.forEachEdge((_key, attrs, source, target) => {
     const edgeAttrs = attrs as unknown as { relation: string; confidence: string };
     const srcAttrs = g.getNodeAttributes(source) as unknown as NodeData;
     const tgtAttrs = g.getNodeAttributes(target) as unknown as NodeData;

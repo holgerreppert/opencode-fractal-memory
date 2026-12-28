@@ -1,5 +1,5 @@
 import { tool } from "../tools/define-tool";
-import type { MemoryStore } from "../storage/sqlite";
+import type { MemoryStore, MemoryNode } from "../storage/sqlite";
 import { MemoryGet, MemoryFetch, MemorySet } from "./core";
 import { MemoryDrilldown, MemorySearch } from "./search";
 import { TOOL_INSTRUCTIONS } from "./tool-instructions";
@@ -13,7 +13,7 @@ const TYPE_ALIASES: Record<string, string> = { arch: "architecture" };
 
 async function getHubId(store: MemoryStore, scope: "global" | "project" = "project"): Promise<string | null> {
   try {
-    const hub = await store.getNodeByLabel(scope as any, HUB_LABEL);
+    const hub = await store.getNodeByLabel(scope, HUB_LABEL);
     return hub.id;
   } catch {
     return null;
@@ -37,24 +37,24 @@ export function createProjectHubTool(store: MemoryStore) {
       importance: tool.schema.number().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.importance),
       limit: tool.schema.number().int().positive().optional().describe(TOOL_INSTRUCTIONS.project_hub.args.limit),
     },
-    async execute(args) {
+    async execute(args, context) {
       const mode = args.mode as string;
       const scope = (args.scope ?? "project") as "global" | "project" | "all";
       // search — delegate to MemorySearch but hint hub types
       if (mode === "search") {
         if (!args.query) throw new Error("query required for search");
-        const search = MemorySearch(store as any);
+        const search = MemorySearch(store);
         // reuse memory search but filter post-hoc to hub types / parent-linked is done via ranking boost already
         // we just call it with same query; caller can filter via type if needed
-        return await (search as any).execute({ query: args.query, limit: args.limit ?? 8, scope, rerank: true }, {});
+        return await search.execute({ query: args.query, limit: args.limit ?? 8, scope, rerank: true }, context);
       }
       if (mode === "get" || mode === "fetch") {
         const handler = mode === "fetch" ? MemoryFetch(store) : MemoryGet(store);
-        return await (handler as any).execute({ label: args.label, id: args.id, scope }, {});
+        return await handler.execute({ label: args.label, id: args.id, scope: scope === "all" ? undefined : scope }, context);
       }
       if (mode === "drilldown") {
         const handler = MemoryDrilldown(store);
-        return await (handler as any).execute({ label: args.label, id: args.id, scope }, {});
+        return await handler.execute({ label: args.label, id: args.id, scope: scope === "all" ? undefined : scope }, context);
       }
       if (mode === "set") {
         if (!args.label || !args.content) throw new Error("label and content required for set");
@@ -64,7 +64,7 @@ export function createProjectHubTool(store: MemoryStore) {
         }
         // ensure parent_ids includes hub
         let parentIdsStr = args.parent_ids ?? "";
-        const hubId = await getHubId(store, scope === "all" ? "project" : (scope as any));
+        const hubId = await getHubId(store, scope === "all" ? "project" : scope);
         if (hubId) {
           const ids = parentIdsStr.split(",").map((s) => s.trim()).filter(Boolean);
           if (!ids.includes(hubId) && !ids.includes(HUB_LABEL)) {
@@ -78,16 +78,16 @@ export function createProjectHubTool(store: MemoryStore) {
           parentIdsStr = HUB_LABEL;
         }
         const setter = MemorySet(store);
-        const result = await (setter as any).execute({
+        const result = await setter.execute({
           scope,
           label: args.label,
           content: args.content,
           type,
           summary: args.summary,
-          keywords: (args as any).keywords,
+          keywords: args.keywords,
           parent_ids: parentIdsStr || undefined,
           importance: args.importance,
-        }, {});
+        }, context);
         // Fine-grained positioning check — hub-only placement is discouraged
         const ids = parentIdsStr.split(",").map((s) => s.trim()).filter(Boolean);
         const onlyHub = ids.length === 1 && (ids[0] === HUB_LABEL || (ids[0] ?? "").includes("opencode-fractal-memory-hub"));
@@ -97,19 +97,19 @@ export function createProjectHubTool(store: MemoryStore) {
         return result;
       }
       if (mode === "network") {
-        let hub: any = null;
+        let hub: MemoryNode | null = null;
         try {
-          hub = await store.getNodeByLabel((scope === "all" ? "project" : scope) as any, HUB_LABEL);
+          hub = await store.getNodeByLabel(scope === "all" ? "project" : scope, HUB_LABEL);
         } catch {
           // A missing hub is reported below.
         }
         if (!hub) return `No hub found for scope=${scope}. Create via project_hub(mode="set", label="${HUB_LABEL}", ...) or ensureProjectHub seeder.`;
-        const all = await store.listNodes(scope === "all" ? "all" : (scope as any), undefined, 50, 0, false, scope === "project" ? store.projectName : undefined);
-        const children = all.filter((n) => (n.parentIds ?? []).includes(hub.id) || (n.parentIds ?? []).includes(HUB_LABEL as any));
+        const all = await store.listNodes(scope, undefined, 50, 0, false, scope === "project" ? store.projectName : undefined);
+        const children = all.filter((n) => (n.parentIds ?? []).includes(hub.id) || (n.parentIds ?? []).includes(HUB_LABEL));
         const digest = [
           `Hub: ${hub.label} (${hub.id.slice(0, 8)}) — ${hub.content.slice(0, 200)}`,
           `Children (${children.length}):`,
-          ...children.slice(0, 15).map((c) => `- ${c.label} [${c.type}] ${c.summary ?? c.content.slice(0, 80)} keywords:${(c as any).keywords ?? "-"} parent_ids:${(c.parentIds ?? []).join(",").slice(0, 60)}`),
+          ...children.slice(0, 15).map((c) => `- ${c.label} [${c.type}] ${c.summary ?? c.content.slice(0, 80)} keywords:${c.keywords ?? "-"} parent_ids:${(c.parentIds ?? []).join(",").slice(0, 60)}`),
           children.length > 15 ? `... +${children.length - 15} more (use project_hub search)` : "",
           `DOT: dot:hub-network digraph { hub -> ${children.slice(0, 8).map((c) => c.label ?? c.id.slice(0, 6)).join("; hub -> ")} }`,
         ].join("\n");

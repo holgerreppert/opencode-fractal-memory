@@ -84,5 +84,6 @@ export function querySearchBM25(db: Database, scope: MemoryScope, terms: string[
     ORDER BY bm25_score DESC
     LIMIT ?
   `).all(...params) as SqliteNode[];
-  return rows.map(r => ({ node: rowToNode(r), score: (r as any).bm25_score ?? 0 }));
+  // bm25_score is an extra column beyond SqliteNode (COALESCE(SUM(b.frequency), 0)).
+  return rows.map(r => ({ node: rowToNode(r), score: (r as SqliteNode & { bm25_score?: number }).bm25_score ?? 0 }));
 }

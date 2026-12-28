@@ -60,7 +60,7 @@ export function spawnBatchWorker(batch: string[]): BatchWorkerOutput | null {
 }
 
 export function mergeGraphJSON(target: CodeGraph, partial: GraphJSON): void {
-  const g = target.graph as any;
+  const g = target.graph;
   for (const n of partial.nodes) {
     if (!g.hasNode(n.id)) {
       g.addNode(n.id, n);

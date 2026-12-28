@@ -7,6 +7,19 @@ import {
   extractLinks, computeStats, getProjectName,
 } from "../helpers";
 import { jsonResponse, mapNode } from "./common";
+import type { MemoryCategory, MemoryDomain, MemoryNodeLevel, MemoryNodeType } from "../../domain/ports/MemoryStore";
+
+// NOTE on the casts below: the DB stores free-form `type`/`domain` values
+// (rule, decision, fix, pattern, …) well beyond the declared unions above —
+// querying them must keep working, so raw query params are cast rather than
+// validated. They are bound as SQL parameters, so an unexpected value simply
+// matches nothing. Levels are parsed and range-checked because NaN would be
+// bound as a non-numeric comparison.
+function asLevel(value: string | null): MemoryNodeLevel | undefined {
+  if (value === null) return undefined;
+  const n = Number.parseInt(value, 10);
+  return Number.isInteger(n) && n >= 0 && n <= 5 ? (n as MemoryNodeLevel) : undefined;
+}
 
 export function registerNodeRoutes(router: Router, store: MemoryStore): void {
   router.get(/^\/api\/nodes$/, async (_, ctx) => handleNodes(ctx, store));
@@ -111,12 +124,14 @@ async function handleSearch(ctx: { scope: string; url: URL }, store: MemoryStore
       scope: queryScope,
     };
     if (projectName !== undefined) opts.projectName = projectName;
-    if (typeFilter) opts.typeFilter = typeFilter as any;
+    if (typeFilter) opts.typeFilter = typeFilter as MemoryNodeType;
     if (tagsParam) opts.tagsFilter = tagsParam.split(",").map(t => t.trim()).filter(Boolean);
-    if (categoryFilter) opts.categoryFilter = categoryFilter as any;
-    if (domainFilter) opts.domainFilter = domainFilter as any;
-    if (minLevel) opts.minLevel = parseInt(minLevel, 10) as any;
-    if (maxLevel) opts.maxLevel = parseInt(maxLevel, 10) as any;
+    if (categoryFilter) opts.categoryFilter = categoryFilter as MemoryCategory;
+    if (domainFilter) opts.domainFilter = domainFilter as MemoryDomain;
+    const minLvl = asLevel(minLevel);
+    if (minLvl !== undefined) opts.minLevel = minLvl;
+    const maxLvl = asLevel(maxLevel);
+    if (maxLvl !== undefined) opts.maxLevel = maxLvl;
 
     let results = await searchNodes(store, generateEmbedding, q, opts);
 

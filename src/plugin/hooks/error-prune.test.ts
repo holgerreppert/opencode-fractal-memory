@@ -16,6 +16,13 @@ function makeConfig(overrides?: Record<string, unknown>): MemConfig {
   } as MemConfig;
 }
 
+/** The tool-part view this test asserts on (handler prunes state.input on error). */
+type ToolPartView = {
+  type: "tool_use";
+  name: string;
+  state: { status: string; input: Record<string, unknown> };
+};
+
 function makeToolPart(name: string, status: string, input: Record<string, unknown>) {
   return {
     type: "tool_use" as const,
@@ -37,7 +44,7 @@ describe("createErrorPruneHandler", () => {
 
     // Simulate a tool.before call (increments turn counter)
     const before = handler["tool.execute.before"];
-    if (before) await before({} as any);
+    if (before) await before({ tool: "grep", sessionID: "ses_test", callID: "call_1", args: {} });
 
     // Build a messages.transform call with an errored tool part
     const output = {
@@ -61,7 +68,7 @@ describe("createErrorPruneHandler", () => {
       await transform({ sessionID: "ses_test", messages: output.messages });
     }
 
-    const prunedPart = output.messages[1]!.parts[0] as any;
+    const prunedPart = output.messages[1]!.parts[0] as unknown as ToolPartView;
     expect(prunedPart.state?.status).toBe("error");
     expect(prunedPart.state?.input?.pattern).toBe("[input pruned after failed tool call]");
   });
@@ -71,7 +78,7 @@ describe("createErrorPruneHandler", () => {
     const handler = createErrorPruneHandler(config);
 
     const before = handler["tool.execute.before"];
-    if (before) await before({} as any);
+    if (before) await before({ tool: "grep", sessionID: "ses_test", callID: "call_1", args: {} });
 
     const output = {
       messages: [
@@ -93,7 +100,7 @@ describe("createErrorPruneHandler", () => {
       await transform({ sessionID: "ses_test", messages: output.messages });
     }
 
-    const part = output.messages[1]!.parts[0] as any;
+    const part = output.messages[1]!.parts[0] as unknown as ToolPartView;
     expect(part.state?.status).toBe("success");
     expect(part.state?.input?.pattern).toBe("some pattern");
   });
@@ -103,7 +110,7 @@ describe("createErrorPruneHandler", () => {
     const handler = createErrorPruneHandler(config);
 
     const before = handler["tool.execute.before"];
-    if (before) await before({} as any);
+    if (before) await before({ tool: "grep", sessionID: "ses_test", callID: "call_1", args: {} });
 
     const output = {
       messages: [
@@ -125,7 +132,7 @@ describe("createErrorPruneHandler", () => {
       await transform({ sessionID: "ses_test", messages: output.messages });
     }
 
-    const part = output.messages[1]!.parts[0] as any;
+    const part = output.messages[1]!.parts[0] as unknown as ToolPartView;
     expect(part.state?.input?.filePath).toBe("/important/file.ts");
   });
 
@@ -134,7 +141,7 @@ describe("createErrorPruneHandler", () => {
     const handler = createErrorPruneHandler(config);
 
     const before = handler["tool.execute.before"];
-    if (before) await before({} as any);
+    if (before) await before({ tool: "grep", sessionID: "ses_test", callID: "call_1", args: {} });
 
     const output = {
       messages: [
@@ -152,7 +159,7 @@ describe("createErrorPruneHandler", () => {
       await transform({ sessionID: "ses_test", messages: output.messages });
     }
 
-    const part = output.messages[0]!.parts[0] as any;
+    const part = output.messages[0]!.parts[0] as unknown as ToolPartView;
     expect(part.state?.input?.key).toBe("short");
   });
 });

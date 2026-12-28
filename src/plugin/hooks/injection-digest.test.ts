@@ -8,9 +8,17 @@ function makeConfig(enabled: boolean): MemConfig {
   return { injectionVisibility: { enabled: true, markers: true, digest: enabled } } as MemConfig;
 }
 
+type InjectionData = Parameters<MemoryStore["logInjectionMetrics"]>[1];
+type LoggedInjection = { sid: string; data: InjectionData };
+
 function makeStore(record?: (sid: string, data: Record<string, unknown>) => void): MemoryStore {
   const store = {} as MemoryStore;
-  store.logInjectionMetrics = async (sid: string, data: any) => { store["logged"] = store["logged"] || []; (store["logged"] as any[]).push({ sid, data }); record?.(sid, data); };
+  store.logInjectionMetrics = async (sid: string, data: InjectionData) => {
+    const logged = (store["logged"] as LoggedInjection[] | undefined) ?? [];
+    logged.push({ sid, data });
+    store["logged"] = logged;
+    record?.(sid, data);
+  };
   return store;
 }
 

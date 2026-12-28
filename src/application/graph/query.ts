@@ -1,6 +1,6 @@
 import { bidirectional } from "graphology-shortest-path";
 import { resolve } from "node:path";
-import type { CodeGraph, NodeData } from "./graph";
+import type { CodeGraph, EdgeAttributes, NodeData } from "./graph";
 
 export interface PathResult {
   path: { id: string; label: string; file?: string | undefined; line?: number | undefined }[];
@@ -38,9 +38,9 @@ export interface CallChainResult {
 
 function findSymbolNodes(graph: CodeGraph, name: string): { id: string; attrs: NodeData }[] {
   const results: { id: string; attrs: NodeData }[] = [];
-  const g = graph.graph as any;
-  g.forEachNode((id: string, attrs: any) => {
-    const n = attrs as unknown as NodeData;
+  const g = graph.graph;
+  g.forEachNode((id: string, attrs: NodeData) => {
+    const n = attrs;
     if (n.type === "symbol" && n.label === name) results.push({ id, attrs: n });
   });
   return results;
@@ -53,7 +53,7 @@ function toSymbolRef(id: string, attrs: NodeData): SymbolRef {
 export function callers(graph: CodeGraph, symbolName: string): CallerResult[] {
   const symbols = findSymbolNodes(graph, symbolName);
   if (symbols.length === 0) return [];
-  const g = graph.graph as any;
+  const g = graph.graph;
   const results: CallerResult[] = [];
   const seen = new Set<string>();
   const useIn = typeof g.forEachInEdge === "function";
@@ -62,17 +62,17 @@ export function callers(graph: CodeGraph, symbolName: string): CallerResult[] {
       const key = `${source}→${sym.id}`;
       if (seen.has(key)) return;
       seen.add(key);
-      const sAttrs = g.getNodeAttributes(source) as unknown as NodeData;
+      const sAttrs = g.getNodeAttributes(source);
       results.push({ caller: toSymbolRef(source, sAttrs), callee: toSymbolRef(sym.id, sym.attrs) });
     };
     if (useIn) {
-      g.forEachInEdge(sym.id, (_key: string, _eattrs: any, source: string) => {
-        const e = _eattrs as unknown as { relation: string };
+      g.forEachInEdge(sym.id, (_key: string, _eattrs: EdgeAttributes, source: string) => {
+        const e = _eattrs;
         if (e.relation === "calls") handle(source);
       });
     } else {
-      g.forEachEdge((_key: string, _eattrs: any, source: string, target: string) => {
-        const e = _eattrs as unknown as { relation: string };
+      g.forEachEdge((_key: string, _eattrs: EdgeAttributes, source: string, target: string) => {
+        const e = _eattrs;
         if (target === sym.id && e.relation === "calls") handle(source);
       });
     }
@@ -83,7 +83,7 @@ export function callers(graph: CodeGraph, symbolName: string): CallerResult[] {
 export function callees(graph: CodeGraph, symbolName: string): CalleeResult[] {
   const symbols = findSymbolNodes(graph, symbolName);
   if (symbols.length === 0) return [];
-  const g = graph.graph as any;
+  const g = graph.graph;
   const results: CalleeResult[] = [];
   const seen = new Set<string>();
   const useOut = typeof g.forEachOutEdge === "function";
@@ -92,17 +92,17 @@ export function callees(graph: CodeGraph, symbolName: string): CalleeResult[] {
       const key = `${sym.id}→${target}`;
       if (seen.has(key)) return;
       seen.add(key);
-      const tAttrs = g.getNodeAttributes(target) as unknown as NodeData;
+      const tAttrs = g.getNodeAttributes(target);
       results.push({ caller: toSymbolRef(sym.id, sym.attrs), callee: toSymbolRef(target, tAttrs) });
     };
     if (useOut) {
-      g.forEachOutEdge(sym.id, (_key: string, _eattrs: any, _src: string, target: string) => {
-        const e = _eattrs as unknown as { relation: string };
+      g.forEachOutEdge(sym.id, (_key: string, _eattrs: EdgeAttributes, _src: string, target: string) => {
+        const e = _eattrs;
         if (e.relation === "calls") handle(target);
       });
     } else {
-      g.forEachEdge((_key: string, _eattrs: any, source: string, target: string) => {
-        const e = _eattrs as unknown as { relation: string };
+      g.forEachEdge((_key: string, _eattrs: EdgeAttributes, source: string, target: string) => {
+        const e = _eattrs;
         if (source === sym.id && e.relation === "calls") handle(target);
       });
     }
@@ -132,20 +132,20 @@ export function callChain(graph: CodeGraph, symbolName: string, maxDepth = 5): C
     const callersAtLevel: { id: string; attrs: NodeData }[] = [];
     const seenAtLevel = new Set<string>();
 
-  const g = graph.graph as any;
+  const g = graph.graph;
   const useIn = typeof g.forEachInEdge === "function";
   for (const node of currentLevel) {
-    const visit = (source: string, eattrs: any) => {
-      const e = eattrs as unknown as { relation: string };
+    const visit = (source: string, eattrs: EdgeAttributes) => {
+      const e = eattrs;
       if (e.relation !== "calls" || visited.has(source) || seenAtLevel.has(source)) return;
       seenAtLevel.add(source);
-      const sAttrs = g.getNodeAttributes(source) as unknown as NodeData;
+      const sAttrs = g.getNodeAttributes(source);
       callersAtLevel.push({ id: source, attrs: sAttrs });
     };
     if (useIn) {
-      g.forEachInEdge(node.id, (_key: string, _eattrs: any, source: string) => visit(source, _eattrs));
+      g.forEachInEdge(node.id, (_key: string, _eattrs: EdgeAttributes, source: string) => visit(source, _eattrs));
     } else {
-      g.forEachEdge((_key: string, _eattrs: any, source: string, target: string) => {
+      g.forEachEdge((_key: string, _eattrs: EdgeAttributes, source: string, target: string) => {
         if (target === node.id) visit(source, _eattrs);
       });
     }
@@ -176,14 +176,14 @@ export function callChain(graph: CodeGraph, symbolName: string, maxDepth = 5): C
 }
 
 export function shortestPath(graph: CodeGraph, fromId: string, toId: string): PathResult | null {
-  const g = graph.graph as any;
+  const g = graph.graph;
   if (!g.hasNode(fromId) || !g.hasNode(toId)) return null;
   try {
     const path = bidirectional(graph.graph, fromId, toId);
     if (!path) return null;
     return {
       path: path.map((id: string) => {
-        const attrs = g.getNodeAttributes(id) as unknown as NodeData;
+        const attrs = g.getNodeAttributes(id);
         return { id, label: attrs.label, file: attrs.file, line: attrs.line };
       }),
       length: path.length - 1,
@@ -202,28 +202,28 @@ export interface NeighborResult {
 }
 
 export function getNeighbors(graph: CodeGraph, nodeId: string): NeighborResult[] {
-  const g = graph.graph as any;
+  const g = graph.graph;
   if (!g.hasNode(nodeId)) return [];
   const results: NeighborResult[] = [];
   const useIn = typeof g.forEachInEdge === "function";
   const useOut = typeof g.forEachOutEdge === "function";
   if (useIn && useOut) {
-    g.forEachOutEdge(nodeId, (_k: string, attrs: any, _s: string, target: string) => {
-      const nAttrs = g.getNodeAttributes(target) as unknown as NodeData;
-      const e = attrs as unknown as { relation: string };
+    g.forEachOutEdge(nodeId, (_k: string, attrs: EdgeAttributes, _s: string, target: string) => {
+      const nAttrs = g.getNodeAttributes(target);
+      const e = attrs;
       results.push({ id: target, label: nAttrs.label, relation: e.relation, file: nAttrs.file, line: nAttrs.line });
     });
-    g.forEachInEdge(nodeId, (_k: string, attrs: any, source: string) => {
-      const nAttrs = g.getNodeAttributes(source) as unknown as NodeData;
-      const e = attrs as unknown as { relation: string };
+    g.forEachInEdge(nodeId, (_k: string, attrs: EdgeAttributes, source: string) => {
+      const nAttrs = g.getNodeAttributes(source);
+      const e = attrs;
       results.push({ id: source, label: nAttrs.label, relation: `inverse_${e.relation}`, file: nAttrs.file, line: nAttrs.line });
     });
   } else {
-    g.forEachEdge((_key: string, attrs: any, source: string, target: string) => {
+    g.forEachEdge((_key: string, attrs: EdgeAttributes, source: string, target: string) => {
       if (source !== nodeId && target !== nodeId) return;
       const neighborId = source === nodeId ? target : source;
-      const nAttrs = g.getNodeAttributes(neighborId) as unknown as NodeData;
-      const edgeAttrs = attrs as unknown as { relation: string };
+      const nAttrs = g.getNodeAttributes(neighborId);
+      const edgeAttrs = attrs;
       results.push({ id: neighborId, label: nAttrs.label, relation: source === nodeId ? edgeAttrs.relation : `inverse_${edgeAttrs.relation}`, file: nAttrs.file, line: nAttrs.line });
     });
   }
@@ -238,9 +238,9 @@ export interface ExplainResult {
 }
 
 export function explain(graph: CodeGraph, nodeId: string): ExplainResult | null {
-  const g = graph.graph as any;
+  const g = graph.graph;
   if (!g.hasNode(nodeId)) return null;
-  const attrs = g.getNodeAttributes(nodeId) as unknown as NodeData;
+  const attrs = g.getNodeAttributes(nodeId);
   return { node: attrs, neighbors: getNeighbors(graph, nodeId), degree: g.degree(nodeId), community: attrs.community };
 }
 
@@ -262,7 +262,7 @@ export interface FileContextResult {
 }
 
 export function getFileContext(graph: CodeGraph, filePath: string, root?: string): FileContextResult | null {
-  const g = graph.graph as any;
+  const g = graph.graph;
   // Graph file nodes are keyed by the absolute path findCodeFiles produced.
   // Callers (graph tool, refactor impact, read/edit hooks) pass paths as the
   // agent wrote them — usually project-relative — so resolve against the
@@ -271,8 +271,8 @@ export function getFileContext(graph: CodeGraph, filePath: string, root?: string
   const fileId = `file::${resolved}`;
   if (!g.hasNode(fileId)) return null;
   const symbols: { name: string; kind: string; line: number }[] = [];
-  g.forEachNode((id: string, attrs: any) => {
-    const n = attrs as unknown as NodeData;
+  g.forEachNode((id: string, attrs: NodeData) => {
+    const n = attrs;
     if (n.type === "symbol" && n.file === resolved) symbols.push({ name: n.label, kind: n.kind ?? "unknown", line: n.line ?? 0 });
   });
   symbols.sort((a, b) => a.line - b.line);
@@ -282,28 +282,28 @@ export function getFileContext(graph: CodeGraph, filePath: string, root?: string
   const useIn = typeof g.forEachInEdge === "function";
   const useOut = typeof g.forEachOutEdge === "function";
   if (useIn && useOut) {
-    g.forEachOutEdge(fileId, (_k: string, attrs: any, _s: string, target: string) => {
-      const e = attrs as unknown as { relation: string };
+    g.forEachOutEdge(fileId, (_k: string, attrs: EdgeAttributes, _s: string, target: string) => {
+      const e = attrs;
       if (e.relation === "imports") {
-        const tAttrs = g.getNodeAttributes(target) as unknown as NodeData;
+        const tAttrs = g.getNodeAttributes(target);
         if (tAttrs.file) imports.push(tAttrs.file);
       }
     });
-    g.forEachInEdge(fileId, (_k: string, attrs: any, source: string) => {
-      const e = attrs as unknown as { relation: string };
+    g.forEachInEdge(fileId, (_k: string, attrs: EdgeAttributes, source: string) => {
+      const e = attrs;
       if (e.relation !== "imports") return;
-      const sAttrs = g.getNodeAttributes(source) as unknown as NodeData;
+      const sAttrs = g.getNodeAttributes(source);
       if (sAttrs.type === "file" && sAttrs.file) dependents.push(sAttrs.file);
     });
   } else {
-    g.forEachEdge((_key: string, attrs: any, source: string, target: string) => {
-      const e = attrs as unknown as { relation: string };
+    g.forEachEdge((_key: string, attrs: EdgeAttributes, source: string, target: string) => {
+      const e = attrs;
       if (source === fileId && e.relation === "imports") {
-        const tAttrs = g.getNodeAttributes(target) as unknown as NodeData;
+        const tAttrs = g.getNodeAttributes(target);
         if (tAttrs.file) imports.push(tAttrs.file);
       }
       if (target === fileId && e.relation === "imports") {
-        const sAttrs = g.getNodeAttributes(source) as unknown as NodeData;
+        const sAttrs = g.getNodeAttributes(source);
         if (sAttrs.type === "file" && sAttrs.file) dependents.push(sAttrs.file);
       }
     });
@@ -324,10 +324,10 @@ export function getFileContext(graph: CodeGraph, filePath: string, root?: string
 export function searchNodes(graph: CodeGraph, query: string): SearchResult[] {
   const q = query.toLowerCase().trim();
   const results: SearchResult[] = [];
-  const g = graph.graph as any;
+  const g = graph.graph;
   const matches = (n: NodeData) => n.label.toLowerCase().includes(q) || !!n.file?.toLowerCase().includes(q);
-  g.forEachNode((id: string, attrs: any) => {
-    const n = attrs as unknown as NodeData;
+  g.forEachNode((id: string, attrs: NodeData) => {
+    const n = attrs;
     if (matches(n)) {
       results.push({ id, label: n.label, type: n.type, kind: n.kind, file: n.file, line: n.line });
     }
@@ -340,8 +340,8 @@ export function searchNodes(graph: CodeGraph, query: string): SearchResult[] {
   const tokens = q.split(/[^a-z0-9]+/).filter(t => t.length >= 3);
   if (tokens.length < 2) return results;
   const scored: Array<{ r: SearchResult; hits: number }> = [];
-  g.forEachNode((id: string, attrs: any) => {
-    const n = attrs as unknown as NodeData;
+  g.forEachNode((id: string, attrs: NodeData) => {
+    const n = attrs;
     const hay = `${n.label} ${n.file ?? ""}`.toLowerCase();
     const hits = tokens.filter(t => hay.includes(t)).length;
     if (hits > 0) scored.push({ r: { id, label: n.label, type: n.type, kind: n.kind, file: n.file, line: n.line }, hits });

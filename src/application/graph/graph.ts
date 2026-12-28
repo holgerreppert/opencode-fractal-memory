@@ -24,13 +24,19 @@ export interface GraphJSON {
   fileHashes?: Record<string, string>;
 }
 
+/** Edge attributes as stored by graphology (source/target live on the edge, not the attrs). */
+export type EdgeAttributes = Omit<EdgeData, "source" | "target">;
+
+/** The concrete graphology generic pair used across the graph module. */
+export type CodeGraphInstance = Graph<NodeData, EdgeAttributes>;
+
 export class CodeGraph {
-  readonly graph: Graph;
+  readonly graph: CodeGraphInstance;
   readonly fileHashes: Record<string, string> = {};
   private _communitiesDetected = false;
 
-  constructor(graph?: Graph) {
-    this.graph = graph ?? (new Graph() as unknown as Graph);
+  constructor(graph?: CodeGraphInstance) {
+    this.graph = graph ?? new Graph<NodeData, EdgeAttributes>();
   }
 
   hashFile(content: string): string {
@@ -60,7 +66,7 @@ export class CodeGraph {
 
   addSymbol(file: string, name: string, kind: string, line: number): string {
     const id = `${file}::${kind}::${name}::${line}`;
-    const g = this.graph as any;
+    const g = this.graph;
     if (!g.hasNode(id)) {
       g.addNode(id, {
         id,
@@ -76,7 +82,7 @@ export class CodeGraph {
 
   addFile(filePath: string): string {
     const id = `file::${filePath}`;
-    const g = this.graph as any;
+    const g = this.graph;
     if (!g.hasNode(id)) {
       const parts = filePath.split("/");
       g.addNode(id, {
@@ -95,7 +101,7 @@ export class CodeGraph {
     relation: string,
     confidence: "EXTRACTED" | "INFERRED" | "AMBIGUOUS" = "EXTRACTED",
   ): void {
-    const g = this.graph as any;
+    const g = this.graph;
     if (!g.hasNode(source) || !g.hasNode(target)) return;
     const key = `${source}→${relation}→${target}`;
     if (!g.hasEdge(key)) {
@@ -127,22 +133,21 @@ export class CodeGraph {
   }
 
   toJSON(): GraphJSON {
-    const g = this.graph as any;
+    const g = this.graph;
     const nodes: NodeData[] = [];
-    g.forEachNode((id: string, attrs: any) => {
-      nodes.push(attrs as unknown as NodeData);
+    g.forEachNode((_id, attrs) => {
+      nodes.push(attrs);
     });
     const edges: EdgeData[] = [];
-    g.forEachEdge((_key: string, edgeAttrs: any, source: string, target: string) => {
-      const attrs = edgeAttrs as unknown as EdgeData;
-      edges.push({ source, target, relation: attrs.relation, confidence: attrs.confidence });
+    g.forEachEdge((_key, edgeAttrs, source, target) => {
+      edges.push({ source, target, relation: edgeAttrs.relation, confidence: edgeAttrs.confidence });
     });
     return { nodes, edges, fileHashes: this.fileHashes };
   }
 
   static fromJSON(json: GraphJSON): CodeGraph {
     const cg = new CodeGraph();
-    const g = cg.graph as any;
+    const g = cg.graph;
     for (const n of json.nodes) {
       g.addNode(n.id, n);
     }
@@ -156,10 +161,10 @@ export class CodeGraph {
   }
 
   nodeCount(): number {
-    return (this.graph as any).order;
+    return this.graph.order;
   }
 
   edgeCount(): number {
-    return (this.graph as any).size;
+    return this.graph.size;
   }
 }

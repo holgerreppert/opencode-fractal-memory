@@ -195,10 +195,10 @@ export function writeLiveFeedLog(data: Record<string, unknown>): void {
   try {
     rotateFile(LIVE_FEED_LOG_FILE, LIVE_FEED_LOG_MAX_SIZE);
     const ts = localTimestamp();
-    const turnCount = (data.turns as any[])?.length ?? 0;
-    const injCount = (data.injections as any[])?.length ?? 0;
-    const compCount = (data.compressions as any[])?.length ?? 0;
-    const toolCount = (data.toolCalls as any[])?.length ?? 0;
+    const turnCount = Array.isArray(data.turns) ? data.turns.length : 0;
+    const injCount = Array.isArray(data.injections) ? data.injections.length : 0;
+    const compCount = Array.isArray(data.compressions) ? data.compressions.length : 0;
+    const toolCount = Array.isArray(data.toolCalls) ? data.toolCalls.length : 0;
     const line = `[${ts}] | turns=${turnCount} injections=${injCount} compressions=${compCount} tools=${toolCount}`;
     fs.appendFileSync(LIVE_FEED_LOG_FILE, line + "\n");
   } catch (e) {

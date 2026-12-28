@@ -64,11 +64,7 @@ export function queryRecentConversationTurns(
     .all(sinceTimestamp, limit) as ConversationTurnRow[];
 }
 
-export function queryRecentToolCalls(
-  db: Database,
-  limit = 20,
-  sinceTimestamp = 0,
-): Array<{
+export type ToolCallRow = {
   id: string;
   session_id: string;
   timestamp: number;
@@ -80,7 +76,13 @@ export function queryRecentToolCalls(
   tool_category: string | null;
   file_path: string | null;
   command: string | null;
-}> {
+};
+
+export function queryRecentToolCalls(
+  db: Database,
+  limit = 20,
+  sinceTimestamp = 0,
+): ToolCallRow[] {
   return db
     .query(
       `SELECT * FROM agent_tool_calls
@@ -88,14 +90,10 @@ export function queryRecentToolCalls(
        ORDER BY timestamp DESC
        LIMIT ?`,
     )
-    .all(sinceTimestamp, limit) as any[];
+    .all(sinceTimestamp, limit) as ToolCallRow[];
 }
 
-export function queryRecentCompressions(
-  db: Database,
-  limit = 20,
-  sinceTimestamp = 0,
-): Array<{
+export type CompressionRow = {
   id: number;
   session_id: string | null;
   timestamp: number;
@@ -110,7 +108,13 @@ export function queryRecentCompressions(
   cmd_preview: string | null;
   original_preview: string | null;
   compressed_preview: string | null;
-}> {
+};
+
+export function queryRecentCompressions(
+  db: Database,
+  limit = 20,
+  sinceTimestamp = 0,
+): CompressionRow[] {
   return db
     .query(
       `SELECT * FROM compression_stats
@@ -118,14 +122,10 @@ export function queryRecentCompressions(
        ORDER BY timestamp DESC
        LIMIT ?`,
     )
-    .all(sinceTimestamp, limit) as any[];
+    .all(sinceTimestamp, limit) as CompressionRow[];
 }
 
-export function queryRecentInjections(
-  db: Database,
-  limit = 20,
-  sinceTimestamp = 0,
-): Array<{
+export type InjectionRow = {
   id: string;
   session_id: string;
   timestamp: number;
@@ -140,7 +140,13 @@ export function queryRecentInjections(
   rerank_duration_ms: number | null;
   injected_node_types: string | null;
   injected_content: string | null;
-}> {
+};
+
+export function queryRecentInjections(
+  db: Database,
+  limit = 20,
+  sinceTimestamp = 0,
+): InjectionRow[] {
   return db
     .query(
       `SELECT * FROM injection_metrics
@@ -148,12 +154,10 @@ export function queryRecentInjections(
        ORDER BY timestamp DESC
        LIMIT ?`,
     )
-    .all(sinceTimestamp, limit) as any[];
+    .all(sinceTimestamp, limit) as InjectionRow[];
 }
 
-export function queryLatestSessionMetrics(
-  db: Database,
-): {
+export type SessionMetricsRow = {
   session_id: string;
   started_at: number;
   ended_at: number | null;
@@ -165,14 +169,18 @@ export function queryLatestSessionMetrics(
   memory_tools: number;
   injection_count: number;
   injected_tokens: number;
-} | null {
+};
+
+export function queryLatestSessionMetrics(
+  db: Database,
+): SessionMetricsRow | null {
   const row = db
     .query(
       `SELECT * FROM session_metrics
        ORDER BY started_at DESC
        LIMIT 1`,
     )
-    .get() as any;
+    .get() as SessionMetricsRow | null;
   return row || null;
 }
 
@@ -181,11 +189,11 @@ export function queryLiveFeedSnapshot(
   limit = 50,
 ): {
   turns: ConversationTurnRow[];
-  toolCalls: any[];
-  compressions: any[];
-  injections: any[];
-  intents: any[];
-  session: any;
+  toolCalls: ToolCallRow[];
+  compressions: CompressionRow[];
+  injections: InjectionRow[];
+  intents: IntentLineRow[];
+  session: SessionMetricsRow | null;
 } {
   const turnLimit = Math.min(limit, 100);
   return {
@@ -198,7 +206,19 @@ export function queryLiveFeedSnapshot(
   };
 }
 
-export function queryRecentIntentLines(db: Database, limit = 20): any[] {
+export type IntentLineRow = {
+  id: string;
+  session_id: string;
+  turn: number;
+  timestamp: number;
+  user_msg_hash: string | null;
+  raw_text: string;
+  source: string;
+  message_id: string | null;
+  part_id: string | null;
+};
+
+export function queryRecentIntentLines(db: Database, limit = 20): IntentLineRow[] {
   try {
     return db
       .query(
@@ -206,7 +226,7 @@ export function queryRecentIntentLines(db: Database, limit = 20): any[] {
          ORDER BY timestamp DESC
          LIMIT ?`,
       )
-      .all(limit) as any[];
+      .all(limit) as IntentLineRow[];
   } catch {
     return [];
   }

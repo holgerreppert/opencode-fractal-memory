@@ -4,6 +4,7 @@ import { compressGrep } from "./strategies/grep";
 import { compressGitStatus, compressGitLog, compressGitDiff } from "./strategies/git";
 import { compressGeneric, compressRelevantGeneric } from "./strategies/generic";
 import { compressByType, detectOutputType } from "./output-types";
+import type { CompressConfig } from "./config";
 import { classifyShape, applyShapeCompression } from "./shape";
 import { trimByRelevance } from "./relevance";
 import { addContentDedup, trigramJaccard } from "./dedup";
@@ -111,7 +112,7 @@ describe("other compress tools edge cases", () => {
   // relevance
   it("trimByRelevance: respects intentTerms", () => {
     const raw = Array.from({ length: 30 }, (_, i) => `line ${i} ${i % 2 === 0 ? "auth" : "other"}`).join("\n");
-    const out = trimByRelevance(raw, "grep", { enabled: true, maxLines: 50, excludeCommands: [], alwaysFullOnFailure: false, perTool: {}, relevanceTrimmingEnabled: true } as any, ["auth"]);
+    const out = trimByRelevance(raw, "grep", { enabled: true, maxLines: 50, excludeCommands: [], alwaysFullOnFailure: false, perTool: {}, relevanceTrimmingEnabled: true }, ["auth"]);
     expect(out).toContain("auth");
   });
 
@@ -122,25 +123,25 @@ describe("other compress tools edge cases", () => {
     expect(trigramJaccard("abc", "xyz")).toBeLessThan(0.2);
   });
   it("addContentDedup: dedup same content second time (>=80 chars)", () => {
-    const cache = new Map<string, any>();
+    const cache = new Map<string, { output: string; strategy: string }>();
     const raw = "x".repeat(80) + " hello world hello world hello world hello world";
-    const first = addContentDedup(cache as any, raw, { output: "compressed", strategy: "generic" } as any, { enabled: true, similarityThreshold: 0.85, maxComparisons: 10 });
+    const first = addContentDedup(cache, raw, { output: "compressed", strategy: "generic" }, { enabled: true, similarityThreshold: 0.85, maxComparisons: 10 });
     expect(first?.dedup).toBe(false);
-    const second = addContentDedup(cache as any, raw, { output: "compressed", strategy: "generic" } as any, { enabled: true, similarityThreshold: 0.85, maxComparisons: 10 });
+    const second = addContentDedup(cache, raw, { output: "compressed", strategy: "generic" }, { enabled: true, similarityThreshold: 0.85, maxComparisons: 10 });
     expect(second?.dedup).toBe(true);
     expect(second?.strategy).toBe("dedup");
   });
 
   // delta
   it("tryDeltaCompression: similar second run returns delta", () => {
-    const cache = new Map();
+    const cache = new Map<string, { raw: string; strategy: string }>();
     const cmd = "echo hi";
     const raw1 = Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n");
     const raw2 = raw1 + "\nline 20 new";
     // need to populate cache first
-    const cfg: any = { deltaCompressionEnabled: true, deltaMaxCacheSize: 50, deltaMinSimilarity: 0.5 };
-    updateDeltaCache(cache as any, cmd, raw1, "generic", 50);
-    const delta = tryDeltaCompression(cache as any, cmd, raw2, cfg);
+    const cfg: CompressConfig = { enabled: true, maxLines: 50, excludeCommands: [], alwaysFullOnFailure: false, deltaCompressionEnabled: true, deltaMaxCacheSize: 50, deltaMinSimilarity: 0.5 };
+    updateDeltaCache(cache, cmd, raw1, "generic", 50);
+    const delta = tryDeltaCompression(cache, cmd, raw2, cfg);
     expect(delta === null || typeof delta.output === "string").toBe(true);
   });
 
