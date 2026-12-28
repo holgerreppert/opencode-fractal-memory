@@ -29,6 +29,7 @@ Index only — read `docs/features.md` before editing a feature's implementation
 | Injection visibility | `[memory-plugin:*]` markers + per-turn digest + `injection_metrics` persistence | `src/application/injection-visibility.ts`, `src/plugin/hooks/injection-digest.ts` |
 | Memory categorization | `type` → category/supertype; intent-aware search boosting (debug/read/edit) | `src/storage/search.ts` |
 | Dot nodes | `type:"dot"` — sticky, embedding skipped; diagrams browsed, not retrieved | `src/storage/queries/nodes.ts`, `src/tools/core.ts` |
+| Skill tool | `skill` mode=`list`/`load`/`create`/`update` over `type=skill` nodes (skills = memory nodes, native `~/.config/opencode/skills/` emptied 2026-12-27); mgmt tab `/skills` | `src/tools/skill.ts`, `src/management/routes/skills.ts`, `frontend/src/routes/skills/` |
 | Purpose-centric lessons | round-end failed tools → deduped `lesson:` node (`autoLessons`, failure-signature dedup) | `src/application/lesson-extraction.ts` |
 | Loop guard | 3 identical failures → one `[memory-plugin:loop-guard]` redirect; never stops the turn (`maxNudges` 1/turn) | `src/plugin/hooks/loop-guard.ts` |
 | Refactor tool | `impact` read-only; `apply` dry-run default, backup + verify, all-or-nothing; `undo`/`backups` | `src/application/refactor/`, `src/tools/refactor.ts` |
@@ -75,6 +76,7 @@ Tool text propagates through ONE path: `src/tools/tool-instructions.ts` (`TOOL_I
 | `graph` | code relationships before/after edits — see Graph Tool Usage below |
 | `skeletonize` | structure map BEFORE reading any file >200 lines |
 | `refactor` | blast radius first (`mode=impact`, read-only); `apply` is dry-run by default |
+| `skill` | discover/load/create/update skill nodes (`type=skill`) — `list` first, `load` when relevant |
 | `mcp_memory` / `mcp_graph` | the MCP server's equivalents (same stores, own instruction text) |
 
 ## Project hub — how it works
