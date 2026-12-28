@@ -59,4 +59,13 @@ export const api = {
 		injectionStats: Array<{ strategy: string; count: number; upvotes: number; downvotes: number; avgEffectiveness: number; successes: number; failures: number }>;
 		config: { enabled: boolean; replayQueries: number; sweepThreshold: number; switchMargin: number; applyToInjection: boolean; explorationRate: number };
 	}>(`/api/dream-rsi`),
+	// Skill management
+	skills: () => fetchJson<unknown[]>(`/api/skills`),
+	skillSearch: (q: string) => fetchJson<unknown[]>(`/api/skills/search?q=${encodeURIComponent(q)}`),
+	skillCreate: (data: { label: string; content: string; summary?: string; keywords?: string; importance?: number }) =>
+		fetchJson<{ success: boolean; node: unknown }>(`/api/skills`, { method: 'POST', body: JSON.stringify(data) }),
+	skillUpdate: (id: string, data: Record<string, unknown>) =>
+		fetchJson<{ success: boolean }>(`/api/skills/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+	skillDelete: (id: string) =>
+		fetchJson<{ success: boolean }>(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 } as const;
