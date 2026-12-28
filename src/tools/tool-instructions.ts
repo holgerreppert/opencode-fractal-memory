@@ -124,6 +124,42 @@ The plugin either replaces archived messages with a compact placeholder linking 
   },
 
   // =========================================================================
+  // skill — discover, load, create, and update skill nodes (type=skill).
+  // Skills are reusable instructions for specific tasks stored as memory
+  // nodes. Use list to discover, load to inject full content, create to
+  // add new skills, update to modify existing ones.
+  // =========================================================================
+  skill: {
+    description: `SKILL TOOL — discover, load, create, and update skill nodes (type=skill). Skills are reusable instructions for specific tasks.
+
+WHEN to use:
+  - Before starting a task that might have a skill → skill(mode="list") to see what's available
+  - When a skill is relevant to current work → skill(mode="load", label="...") to inject its full content
+  - After learning a reusable pattern → skill(mode="create") to save it as a skill
+  - When a skill needs updating → skill(mode="update") to modify it
+
+MODES:
+  list — Show all available skills (label + summary + importance). Optional query to filter. Ex: skill(mode="list") or skill(mode="list", query="svelte")
+  load — Inject a skill's full content into conversation. Bumps access count. Ex: skill(mode="load", label="skill:svelte-code-writer")
+  create — Create a new skill node. Requires label + content. Ex: skill(mode="create", label="skill:my-pattern", content="# My Pattern\n...")
+  update — Update an existing skill node's content, summary, or keywords. Ex: skill(mode="update", label="skill:my-pattern", content="Updated content")
+
+WORKFLOW:
+  1. skill(mode="list") to discover available skills
+  2. skill(mode="load", label="...") when a skill is relevant
+  3. Follow the skill's instructions
+  4. skill(mode="create") to save new reusable patterns`,
+    args: {
+      mode: "Mode: list (show skills), load (inject content), create (new skill), update (modify existing)",
+      label: "Skill label, e.g. skill:svelte-code-writer (required for load/create/update)",
+      content: "Full skill content in markdown (required for create, optional for update)",
+      summary: "Short 1-2 line summary (150-220 chars) — BM25-indexed",
+      keywords: "Comma-separated keywords (5-10 tokens) — BM25-indexed ×2 weight",
+      query: "Optional filter for list mode — matches against label, summary, content",
+    },
+  },
+
+  // =========================================================================
   // memory — the unified 9-mode memory tool (the workhorse; 997+ calls).
   // Workflow the description must always teach: search → drilldown/get →
   // set/verify. Search FIRST with concise keywords, never the raw user text.

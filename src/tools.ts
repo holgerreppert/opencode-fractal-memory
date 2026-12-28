@@ -14,7 +14,6 @@ export { MemoryStats, MemoryInjectionStats, MemoryInjectionFeedback, MemoryCheck
 export { MemorySessionStats, MemoryTotalTokens } from "./tools/session";
 export { MemoryReflect, MemoryDistill } from "./tools/reflect";
 export { MemoryDashboard } from "./tools/dashboard";
-export { MemorySkillLoad } from "./tools/skill";
 export { MemoryCacheStatus } from "./tools/cache-status";
 export { MemoryHelp } from "./tools/help";
 export { MemoryVersion } from "./tools/version";

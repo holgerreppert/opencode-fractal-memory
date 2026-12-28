@@ -7,7 +7,6 @@ export * from "./session";
 export * from "./reflect";
 export { MemoryPlaybookExecute } from "./playbook";
 
-export { MemorySkillLoad } from "./skill";
 export { MemoryDashboard } from "./dashboard";
 export { MemoryCacheStatus } from "./cache-status";
 export { MemoryHelp } from "./help";

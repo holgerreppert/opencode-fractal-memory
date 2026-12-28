@@ -14,6 +14,7 @@ import { createSkeletonizeTool } from "../tools/consolidated/skeletonize";
 import { createContextCompressTool } from "../tools/context-compress";
 import { createSessionMessagesTool } from "../tools/session-messages";
 import { createExpandTool } from "../tools/expand";
+import { createSkillTool } from "../tools/skill";
 import { createProjectHubTool } from "../tools/project-hub";
 import { ToastService } from "../infrastructure/toast-service";
 import type { JournalStore, JournalContext } from "../application/journal";
@@ -130,6 +131,7 @@ export function createToolMap(
     graph: createGraphPluginTool(directory),
     refactor: createRefactorTool(directory),
     skeletonize: createSkeletonizeTool(),
+    skill: createSkillTool(store),
     memory_session_messages: createSessionMessagesTool(session),
   };
   memLog("info", "tool-map", "TOOL-MAP-RETURNED", { keys: Object.keys(map) });
