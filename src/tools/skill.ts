@@ -75,35 +75,30 @@ export function createSkillTool(store: MemoryStore): ToolDefinition {
 }
 
 async function handleList(store: MemoryStore, query?: string): Promise<string> {
-  const nodes = await store.listNodes("all");
-  const skills = nodes.filter(
-    (n) => n.type === "skill" && n.label !== undefined,
-  );
+  // typeFilter pushes the predicate into SQL — listNodes() would cap at its
+  // default limit=50 ordered by importance and silently drop most skills.
+  const results = await store.searchText("all", query?.trim() || "", {
+    typeFilter: "skill",
+    limit: 500,
+  });
+  const skills = results
+    .map((r) => r.node)
+    .filter((n) => n.label !== undefined && n.label !== null && n.label !== "");
 
   if (skills.length === 0) {
-    return "No skill nodes found. Use skill(mode=\"create\") to create one.";
+    return query
+      ? `No skills match "${query}". Use skill(mode="list") to see all.`
+      : "No skill nodes found. Use skill(mode=\"create\") to create one.";
   }
 
-  // If query provided, do a simple keyword match to filter
-  let filtered = skills;
-  if (query) {
-    const q = query.toLowerCase();
-    filtered = skills.filter(
-      (n) =>
-        n.label?.toLowerCase().includes(q) ||
-        n.summary?.toLowerCase().includes(q) ||
-        n.content?.toLowerCase().includes(q),
-    );
-  }
-
-  // Sort by importance descending, then accessCount descending
-  filtered.sort((a, b) => {
+  // searchText already sorts by score (importance); re-sort for stable output
+  skills.sort((a, b) => {
     const impDiff = (b.importance ?? 0) - (a.importance ?? 0);
     if (impDiff !== 0) return impDiff;
     return (b.accessCount ?? 0) - (a.accessCount ?? 0);
   });
 
-  const lines = filtered.map((n) => {
+  const lines = skills.map((n) => {
     const label = n.label ?? "unknown";
     const summary = n.summary ?? "";
     const imp = (n.importance ?? 0).toFixed(2);
@@ -111,7 +106,7 @@ async function handleList(store: MemoryStore, query?: string): Promise<string> {
     return `- ${label} (imp=${imp}, access=${access})${summary ? ` — ${summary}` : ""}`;
   });
 
-  return `Available skills (${filtered.length}/${skills.length}):\n\n${lines.join("\n")}\n\nUse skill(mode="load", label="<label>") to load a skill's full content.`;
+  return `Available skills (${skills.length}):\n\n${lines.join("\n")}\n\nUse skill(mode="load", label="<label>") to load a skill's full content.`;
 }
 
 async function handleLoad(store: MemoryStore, label?: string): Promise<string> {

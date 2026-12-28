@@ -17,14 +17,11 @@ export function registerSkillRoutes(router: Router, store: MemoryStore): void {
 }
 
 async function handleSkillList(ctx: { scope: string; url: URL }, store: MemoryStore): Promise<Response> {
-  const limit = parseInt(ctx.url.searchParams.get("limit") || "200", 10);
-  // Skills live in global scope primarily, but check both
-  const [globalNodes, projectNodes] = await Promise.all([
-    store.listNodes("global", undefined, limit),
-    store.listNodes("project", undefined, limit),
-  ]);
-  const allNodes = [...globalNodes, ...projectNodes];
-  const skills = allNodes.filter(n => n.type === "skill");
+  const limit = Math.min(parseInt(ctx.url.searchParams.get("limit") || "500", 10), 1000);
+  // typeFilter in SQL — listNodes() caps at its own limit ordered by
+  // importance and would silently drop lower-importance skills.
+  const results = await store.searchText("all", "", { typeFilter: "skill", limit });
+  const skills = results.map(r => r.node);
   // Sort by importance desc, then accessCount desc
   skills.sort((a, b) => {
     const impDiff = (b.importance ?? 0) - (a.importance ?? 0);
