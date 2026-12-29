@@ -27,7 +27,7 @@
 <header class="preset-filled-surface-100 border-b border-surface-200 px-3 py-1.5 flex items-center gap-3">
 	<span class="font-bold text-sm shrink-0">Fractal Memory</span>
 	<nav class="flex items-center gap-1 overflow-x-auto min-w-0 flex-1">
-		{#each nav as it}
+		{#each nav as it (it.id)}
 			<a href={it.href} class="btn btn-sm h-7 text-xs whitespace-nowrap {isActive(it.href) ? 'preset-filled-primary-500' : 'preset-tonal hover:preset-tonal-primary'}" data-tab={it.id}>{it.label}</a>
 		{/each}
 	</nav>

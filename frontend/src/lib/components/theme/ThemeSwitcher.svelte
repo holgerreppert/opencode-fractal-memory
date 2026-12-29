@@ -38,7 +38,7 @@
 	value={currentTheme}
 	onchange={(e) => setTheme((e.target as HTMLSelectElement).value)}
 >
-	{#each themes as t}
+	{#each themes as t (t.value)}
 		<option value={t.value}>{t.name}</option>
 	{/each}
 </select>
