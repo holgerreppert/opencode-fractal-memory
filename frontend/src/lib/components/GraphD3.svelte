@@ -2,6 +2,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import * as d3 from 'd3';
+	import type { GraphNodeData, GraphEdgeData } from '$lib/api/accessapi';
 
 	const GRAPH_COLORS = [
 		'#4a9eff','#34d399','#fb923c','#a78bfa','#f472b6',
@@ -11,24 +12,37 @@
 	const EDGE_COLORS: Record<string, string> = { calls: '#4a9eff', imports: '#34d399', references: '#eab308', extends: '#a78bfa' };
 	const EDGE_OPACITIES: Record<string, number> = { EXTRACTED: 0.6, INFERRED: 0.3, AMBIGUOUS: 0.15 };
 
-	let { data = null, query = '', onSelect } = $props<{ data: { nodes: any[]; edges: any[] } | null; query?: string; onSelect?: (n: any)=>void }>();
+	/** node as the force simulation knows it: API data + derived render fields */
+	type SimNode = GraphNodeData & { label: string; degree: number; communityColor: string; x: number; y: number };
+	/** edge — source/target are API strings until d3.forceLink resolves them to node refs */
+	type SimLink = Omit<GraphEdgeData, 'source' | 'target'> & { source: SimNode | string; target: SimNode | string };
+
+	let { data = null, query = '', onSelect } = $props<{
+		data: { nodes: GraphNodeData[]; edges: GraphEdgeData[] } | null;
+		query?: string;
+		onSelect?: (n: SimNode | null) => void;
+	}>();
 
 	let containerEl: HTMLDivElement | undefined = $state(undefined);
-	let svg: any = null;
-	let containerGroup: any = null;
-	let linkGroup: any = null;
-	let nodeGroup: any = null;
-	let labelGroup: any = null;
-	let simulation: any = null;
-	let zoom: any = null;
+	let svg: d3.Selection<SVGSVGElement, unknown, null, undefined> | null = null;
+	let containerGroup: d3.Selection<SVGGElement, unknown, null, undefined> | null = null;
+	let linkGroup: d3.Selection<SVGGElement, unknown, null, undefined> | null = null;
+	let nodeGroup: d3.Selection<SVGGElement, unknown, null, undefined> | null = null;
+	let labelGroup: d3.Selection<SVGGElement, unknown, null, undefined> | null = null;
+	let simulation: d3.Simulation<SimNode, SimLink> | null = null;
+	let zoom: d3.ZoomBehavior<SVGSVGElement, unknown> | null = null;
 	type Tip = { x: number; y: number; label: string; type: string; kind: string; file: string; line: number; degree: number; community: string };
 	let tip = $state<Tip | null>(null);
-	let nodeMap = new SvelteMap<string, any>();
-	let nodes: any[] = [];
-	let edges: any[] = [];
+	let nodeMap = new SvelteMap<string, SimNode>();
+	let nodes: SimNode[] = [];
+	let edges: SimLink[] = [];
 	let ro: ResizeObserver | null = null;
 
-	function communityColor(c: any) {
+	/** forceLink swaps string ids for node refs mid-flight — narrow for the accessors */
+	const linkNodeId = (v: SimNode | string): string => (typeof v === 'object' ? v.id : v);
+	const linkCoord = (v: SimNode | string, axis: 'x' | 'y'): number => (typeof v === 'object' ? v[axis] : 0);
+
+	function communityColor(c: string | number | null | undefined) {
 		if (c === undefined || c === null || c === '') return '#888';
 		const idx = (typeof c === 'string' ? parseInt(c, 10) || 0 : c) % GRAPH_COLORS.length;
 		return GRAPH_COLORS[idx] ?? '#888';
@@ -48,7 +62,7 @@
 				.attr('markerWidth',8).attr('markerHeight',8).attr('orient','auto')
 				.append('path').attr('d','M0,-5L10,0L0,5').attr('fill', color).attr('opacity',0.6);
 		}
-		zoom = d3.zoom().scaleExtent([0.1, 8]).on('zoom', (e: any) => containerGroup.attr('transform', e.transform));
+		zoom = d3.zoom<SVGSVGElement, unknown>().scaleExtent([0.1, 8]).on('zoom', (e) => containerGroup?.attr('transform', String(e.transform)));
 		svg.call(zoom);
 		containerGroup = svg.append('g').attr('class','graph-container');
 		linkGroup = containerGroup.append('g').attr('class','links');
@@ -66,7 +80,7 @@
 		if (simulation) simulation.alpha(0.3).restart();
 	}
 
-	function loadFromData(raw: { nodes: any[]; edges: any[] }) {
+	function loadFromData(raw: { nodes: GraphNodeData[]; edges: GraphEdgeData[] }) {
 		const w = containerEl?.clientWidth || 800;
 		const h = containerEl?.clientHeight || 600;
 		// cap large graphs — keep highest-degree nodes (matches graphology tip: avoid iterating twice, use degreeMap once)
@@ -74,79 +88,79 @@
 		if (srcNodes.length > 400) {
 			const degTmp = new SvelteMap<string, number>();
 			for (const e of raw.edges) { degTmp.set(e.source,(degTmp.get(e.source)||0)+1); degTmp.set(e.target,(degTmp.get(e.target)||0)+1); }
-			srcNodes = [...raw.nodes].sort((a:any,b:any)=> (degTmp.get(b.id)||0)-(degTmp.get(a.id)||0)).slice(0,400);
+			srcNodes = [...raw.nodes].sort((a,b)=> (degTmp.get(b.id)||0)-(degTmp.get(a.id)||0)).slice(0,400);
 		}
-		const keepIds = new Set(srcNodes.map((n:any)=> n.id));
-		nodes = srcNodes.map((n: any) => ({
+		const keepIds = new Set(srcNodes.map((n)=> n.id));
+		nodes = srcNodes.map((n) => ({
 			...n, label: n.label ?? n.id, degree: 0,
 			communityColor: communityColor(n.community),
 			x: w/2 + (Math.random()-0.5)*600, y: h/2 + (Math.random()-0.5)*600,
 		}));
 		nodeMap.clear();
 		nodes.forEach(n => nodeMap.set(n.id, n));
-		edges = raw.edges.filter((e: any) => keepIds.has(e.source) && keepIds.has(e.target)).map((e:any) => ({...e}));
+		edges = raw.edges.filter((e) => keepIds.has(e.source) && keepIds.has(e.target)).map((e) => ({...e}));
 		const deg = new SvelteMap<string,number>();
-		for (const e of edges) { deg.set(e.source,(deg.get(e.source)||0)+1); deg.set(e.target,(deg.get(e.target)||0)+1); }
+		for (const e of edges) { const s = linkNodeId(e.source); const t = linkNodeId(e.target); deg.set(s,(deg.get(s)||0)+1); deg.set(t,(deg.get(t)||0)+1); }
 		for (const n of nodes) n.degree = deg.get(n.id) || 0;
 		render();
 		if (query) applySearch(query);
 	}
 
 	function render() {
-		if (!svg) return;
+		if (!svg || !linkGroup || !nodeGroup || !labelGroup) return;
 		linkGroup.selectAll('*').remove(); nodeGroup.selectAll('*').remove(); labelGroup.selectAll('*').remove();
 
 		const link = linkGroup.selectAll('line').data(edges).join('line')
-			.attr('stroke', (d:any) => EDGE_COLORS[d.relation] ?? '#666')
-			.attr('stroke-opacity', (d:any) => (EDGE_OPACITIES as any)[d.confidence] ?? 0.3)
-			.attr('stroke-width', (d:any) => d.confidence === 'EXTRACTED' ? 2 : 1)
-			.attr('marker-end', (d:any) => `url(#arrow-${d.relation})`);
+			.attr('stroke', (d) => EDGE_COLORS[d.relation ?? ''] ?? '#666')
+			.attr('stroke-opacity', (d) => EDGE_OPACITIES[d.confidence ?? ''] ?? 0.3)
+			.attr('stroke-width', (d) => d.confidence === 'EXTRACTED' ? 2 : 1)
+			.attr('marker-end', (d) => `url(#arrow-${d.relation})`);
 
 		const node = nodeGroup.selectAll('g.node').data(nodes).join('g')
 			.attr('class','node').style('cursor','pointer')
-			.on('mouseenter', (event:any, d:any) => onHover(event,d))
-			.on('mousemove', (event:any) => onTooltipMove(event))
+			.on('mouseenter', (event, d) => onHover(event,d))
+			.on('mousemove', (event) => onTooltipMove(event))
 			.on('mouseleave', () => onLeave())
-			.on('click', (event:any,d:any) => { event.stopPropagation(); onSelect?.(d); });
+			.on('click', (event,d) => { event.stopPropagation(); onSelect?.(d); });
 
 		node.append('circle')
 			.attr('class','main-circle')
-			.attr('r', (d:any) => Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5)))
-			.attr('fill', (d:any) => d.communityColor)
-			.attr('stroke', (d:any) => d3.color(d.communityColor)?.darker(0.5) as any)
+			.attr('r', (d) => Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5)))
+			.attr('fill', (d) => d.communityColor)
+			.attr('stroke', (d) => d3.color(d.communityColor)?.darker(0.5).toString() ?? null)
 			.attr('stroke-width',1.5);
 		node.append('circle')
-			.attr('r', (d:any) => Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5))+2)
-			.attr('fill','none').attr('stroke',(d:any)=>d.communityColor).attr('stroke-width',2).attr('opacity',0).attr('class','highlight-ring');
+			.attr('r', (d) => Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5))+2)
+			.attr('fill','none').attr('stroke',(d)=>d.communityColor).attr('stroke-width',2).attr('opacity',0).attr('class','highlight-ring');
 
 		const label = labelGroup.selectAll('text').data(nodes).join('text')
-			.attr('dx', (d:any) => Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5))+4)
+			.attr('dx', (d) => Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5))+4)
 			.attr('dy',4).attr('fill','#ccc').attr('font-size','11px').attr('font-family','Inter, sans-serif')
-			.text((d:any) => d.label.length>30 ? d.label.slice(0,30)+'…' : d.label);
+			.text((d) => d.label.length>30 ? d.label.slice(0,30)+'…' : d.label);
 
 		if (simulation) simulation.stop();
 		const w = containerEl?.clientWidth || 800; const h = containerEl?.clientHeight || 600;
-		const manyBody = d3.forceManyBody().strength((d:any)=> -(40 + Math.min(d.degree||0, 20)*3));
+		const manyBody = d3.forceManyBody<SimNode>().strength((d)=> -(40 + Math.min(d.degree||0, 20)*3));
 		// graphology tip: forEach* is fastest, but D3 here — reduce n² force cost for large graphs
 		if (nodes.length > 200) manyBody.distanceMax(300);
-		simulation = d3.forceSimulation(nodes)
-			.force('link', d3.forceLink(edges).id((d:any)=>d.id).distance((d:any)=>{
-				const s = nodeMap.get(d.source.id ?? d.source); const t = nodeMap.get(d.target.id ?? d.target);
+		simulation = d3.forceSimulation<SimNode, SimLink>(nodes)
+			.force('link', d3.forceLink<SimNode, SimLink>(edges).id((d)=>d.id).distance((d)=>{
+				const s = nodeMap.get(linkNodeId(d.source)); const t = nodeMap.get(linkNodeId(d.target));
 				const sd = s ? Math.sqrt(s.degree||0) : 3; const td = t ? Math.sqrt(t.degree||0) : 3;
 				return (sd+td)*10+110;
-			}).strength((d:any)=> d.confidence==='EXTRACTED'?0.6:0.3))
+			}).strength((d)=> d.confidence==='EXTRACTED'?0.6:0.3))
 			.force('charge', manyBody)
 			.force('center', d3.forceCenter(w/2, h/2))
-			.force('collision', d3.forceCollide().radius((d:any)=> Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5))+16))
+			.force('collision', d3.forceCollide<SimNode>().radius((d)=> Math.max(4, Math.min(12, 3 + Math.sqrt(d.degree||0)*1.5))+16))
 			.alphaDecay(nodes.length > 200 ? 0.04 : 0.02)
 			.on('tick', () => {
-				link.attr('x1',(d:any)=>d.source.x).attr('y1',(d:any)=>d.source.y).attr('x2',(d:any)=>d.target.x).attr('y2',(d:any)=>d.target.y);
-				node.attr('transform',(d:any)=>`translate(${d.x},${d.y})`);
-				label.attr('x',(d:any)=>d.x).attr('y',(d:any)=>d.y);
+				link.attr('x1',(d)=>linkCoord(d.source,'x')).attr('y1',(d)=>linkCoord(d.source,'y')).attr('x2',(d)=>linkCoord(d.target,'x')).attr('y2',(d)=>linkCoord(d.target,'y'));
+				node.attr('transform',(d)=>`translate(${d.x},${d.y})`);
+				label.attr('x',(d)=>d.x).attr('y',(d)=>d.y);
 			});
 	}
 
-	function onHover(event: any, d: any) {
+	function onHover(event: MouseEvent, d: SimNode) {
 		tip = {
 			x: event.clientX + 15,
 			y: event.clientY + 15,
@@ -156,11 +170,12 @@
 			file: d.file ?? '',
 			line: d.line ?? 0,
 			degree: d.degree || 0,
-			community: d.community ?? '—'
+			community: String(d.community ?? '—')
 		};
-		d3.select(event.currentTarget).select('.highlight-ring').attr('opacity',0.4);
+		const target = event.currentTarget;
+		if (target instanceof Element) d3.select(target).select('.highlight-ring').attr('opacity',0.4);
 	}
-	function onTooltipMove(event: any) {
+	function onTooltipMove(event: MouseEvent) {
 		if (!tip) return;
 		tip = { ...tip, x: event.clientX + 15, y: event.clientY + 15 };
 	}
@@ -170,7 +185,7 @@
 	}
 
 	// single source of truth for node/label/link match logic (label or file contains q)
-	type SearchableNode = { label?: string; file?: string; communityColor?: string };
+	type SearchableNode = { label?: string | null; file?: string | null; communityColor?: string | null };
 	function matches(d: SearchableNode, q: string): boolean {
 		const qq = q.toLowerCase();
 		return String(d.label ?? '').toLowerCase().includes(qq) || String(d.file ?? '').toLowerCase().includes(qq);
@@ -178,39 +193,40 @@
 
 	export function highlightSearch(q: string) { applySearch(q); }
 	function applySearch(q: string) {
+		if (!nodeGroup || !labelGroup || !linkGroup) return;
 		if (!q?.trim()) {
 			// clear → restore exactly the render() defaults
-			nodeGroup?.selectAll('g.node').attr('opacity', 1);
-			nodeGroup?.selectAll('g.node .main-circle').attr('stroke-width', 1.5);
-			nodeGroup?.selectAll('g.node .highlight-ring')
+			nodeGroup.selectAll<SVGGElement, SimNode>('g.node').attr('opacity', 1);
+			nodeGroup.selectAll<SVGGElement, SimNode>('g.node .main-circle').attr('stroke-width', 1.5);
+			nodeGroup.selectAll<SVGCircleElement, SimNode>('g.node .highlight-ring')
 				.attr('opacity', 0)
-				.attr('stroke', (d: SearchableNode) => d.communityColor)
+				.attr('stroke', (d) => d.communityColor)
 				.attr('stroke-width', 2);
-			labelGroup?.selectAll('text')
+			labelGroup.selectAll<SVGTextElement, SimNode>('text')
 				.attr('opacity', 1)
 				.attr('fill', '#ccc')
 				.attr('font-size', '11px')
 				.attr('font-weight', null);
-			linkGroup?.selectAll('line').attr('stroke-opacity', (d:any)=> (EDGE_OPACITIES as any)[d.confidence] ?? 0.3);
+			linkGroup.selectAll<SVGLineElement, SimLink>('line').attr('stroke-opacity', (d)=> EDGE_OPACITIES[d.confidence ?? ''] ?? 0.3);
 			return;
 		}
 		const isMatch = (d: SearchableNode) => matches(d, q);
 		// matches pop: full opacity, bolder + larger white labels, white highlight ring, thicker stroke
-		nodeGroup.selectAll('g.node').attr('opacity', (d: SearchableNode) => (isMatch(d) ? 1 : 0.15));
-		nodeGroup.selectAll('g.node .main-circle').attr('stroke-width', (d: SearchableNode) => (isMatch(d) ? 2.5 : 1.5));
-		nodeGroup.selectAll('g.node .highlight-ring')
-			.attr('opacity', (d: SearchableNode) => (isMatch(d) ? 0.9 : 0))
-			.attr('stroke', (d: SearchableNode) => (isMatch(d) ? '#ffffff' : d.communityColor))
-			.attr('stroke-width', (d: SearchableNode) => (isMatch(d) ? 2.5 : 2));
-		labelGroup.selectAll('text')
-			.attr('opacity', (d: SearchableNode) => (isMatch(d) ? 1 : 0.1))
-			.attr('fill', (d: SearchableNode) => (isMatch(d) ? '#ffffff' : '#ccc'))
-			.attr('font-size', (d: SearchableNode) => (isMatch(d) ? '13px' : '11px'))
-			.attr('font-weight', (d: SearchableNode) => (isMatch(d) ? 'bold' : null));
-		linkGroup.selectAll('line').attr('stroke-opacity',(d:any)=>{
-			const s=nodeMap.get(d.source.id ?? d.source); const t=nodeMap.get(d.target.id ?? d.target);
+		nodeGroup.selectAll<SVGGElement, SimNode>('g.node').attr('opacity', (d) => (isMatch(d) ? 1 : 0.15));
+		nodeGroup.selectAll<SVGCircleElement, SimNode>('g.node .main-circle').attr('stroke-width', (d) => (isMatch(d) ? 2.5 : 1.5));
+		nodeGroup.selectAll<SVGCircleElement, SimNode>('g.node .highlight-ring')
+			.attr('opacity', (d) => (isMatch(d) ? 0.9 : 0))
+			.attr('stroke', (d) => (isMatch(d) ? '#ffffff' : d.communityColor))
+			.attr('stroke-width', (d) => (isMatch(d) ? 2.5 : 2));
+		labelGroup.selectAll<SVGTextElement, SimNode>('text')
+			.attr('opacity', (d) => (isMatch(d) ? 1 : 0.1))
+			.attr('fill', (d) => (isMatch(d) ? '#ffffff' : '#ccc'))
+			.attr('font-size', (d) => (isMatch(d) ? '13px' : '11px'))
+			.attr('font-weight', (d) => (isMatch(d) ? 'bold' : null));
+		linkGroup.selectAll<SVGLineElement, SimLink>('line').attr('stroke-opacity',(d)=>{
+			const s=nodeMap.get(linkNodeId(d.source)); const t=nodeMap.get(linkNodeId(d.target));
 			if(!s||!t) return 0.05;
-			return (isMatch(s)||isMatch(t)) ? ((EDGE_OPACITIES as any)[d.confidence] ?? 0.3) : 0.05;
+			return (isMatch(s)||isMatch(t)) ? (EDGE_OPACITIES[d.confidence ?? ''] ?? 0.3) : 0.05;
 		});
 	}
 
@@ -221,7 +237,7 @@
 	onDestroy(() => { ro?.disconnect(); simulation?.stop(); svg?.remove(); });
 
 	export function focusOnNode(id: string) {
-		const d = nodeMap.get(id); if(!d || !svg) return;
+		const d = nodeMap.get(id); if(!d || !svg || !zoom) return;
 		const w = containerEl?.clientWidth || 800; const h = containerEl?.clientHeight || 600;
 		const t = d3.zoomIdentity.translate(w/2,h/2).scale(1.5).translate(-d.x,-d.y);
 		svg.transition().duration(600).call(zoom.transform, t);

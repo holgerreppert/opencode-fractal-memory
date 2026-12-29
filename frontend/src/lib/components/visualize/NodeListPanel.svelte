@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Logger } from '$lib/api/logger';
-	let { nodes = [], selectedId = null, onSelect } = $props<{ nodes: any[]; selectedId: string | null; onSelect: (n:any)=>void }>();
+	import type { Node } from '$lib/stores/nodes.svelte';
+	let { nodes = [], selectedId = null, onSelect } = $props<{ nodes: Node[]; selectedId: string | null; onSelect: (n: Node)=>void }>();
 	let q = $state('');
 	let debouncedQ = $state('');
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -10,7 +11,7 @@
 		debounceTimer = setTimeout(() => { debouncedQ = q; }, 150);
 		return () => { if (debounceTimer) clearTimeout(debounceTimer); };
 	});
-	let filtered = $derived.by(() => debouncedQ ? nodes.filter((n:any)=> (n.label+n.content).toLowerCase().includes(debouncedQ.toLowerCase())) : nodes);
+	let filtered = $derived.by(() => debouncedQ ? nodes.filter((n: Node) => (n.label+n.content).toLowerCase().includes(debouncedQ.toLowerCase())) : nodes);
 	let visible = $derived(!debouncedQ && filtered.length > 200 ? filtered.slice(0, 200) : filtered);
 	$effect(()=> { Logger.debug('[list] visible', visible.length, '/', nodes.length, !debouncedQ && filtered.length > 200 ? '(windowed 200)' : ''); });
 </script>

@@ -2,62 +2,75 @@
 	import { onMount } from 'svelte';
 	import { fetchJson } from '$lib/api/accessapi';
 	import DetailPanel from '$lib/components/visualize/DetailPanel.svelte';
+	import type { Node } from '$lib/stores/nodes.svelte';
 
-	let hub = $state<any>(null);
-	let children = $state<any[]>([]);
-	let leaves = $state<any[]>([]);
+	/** store Node + the two search/list projection fields this page renders */
+	type HubNode = Node & { summary?: string | null; keywords?: string | null };
+
+	/** bare array or { nodes } / { results } envelope → node array (defensive, endpoints differ) */
+	function toNodeArray(j: unknown): HubNode[] {
+		if (Array.isArray(j)) return j as HubNode[];
+		if (j && typeof j === 'object') {
+			const inner = (j as { nodes?: unknown; results?: unknown }).nodes ?? (j as { nodes?: unknown; results?: unknown }).results;
+			if (Array.isArray(inner)) return inner as HubNode[];
+		}
+		return [];
+	}
+
+	let hub = $state<HubNode | null>(null);
+	let children = $state<HubNode[]>([]);
+	let leaves = $state<HubNode[]>([]);
 	let loading = $state(true);
 	let error = $state('');
 	let filter = $state('');
-	let selected = $state<any>(null);
+	let selected = $state<HubNode | null>(null);
 
 	let filteredChildren = $derived.by(() => {
 		if (!filter.trim()) return children;
 		const q = filter.toLowerCase();
-		return children.filter((c: any) => `${c.label} ${c.summary ?? ''} ${c.keywords ?? ''}`.toLowerCase().includes(q));
+		return children.filter((c) => `${c.label} ${c.summary ?? ''} ${c.keywords ?? ''}`.toLowerCase().includes(q));
 	});
 	let filteredLeaves = $derived.by(() => {
 		if (!filter.trim()) return leaves;
 		const q = filter.toLowerCase();
-		return leaves.filter((l: any) => `${l.label} ${l.summary ?? ''} ${l.keywords ?? ''}`.toLowerCase().includes(q));
+		return leaves.filter((l) => `${l.label} ${l.summary ?? ''} ${l.keywords ?? ''}`.toLowerCase().includes(q));
 	});
 
 	onMount(async () => {
 		try {
-			const pickHub = (arr: any[]) => arr.find((n: any) => n.label === 'fact:opencode-fractal-memory-hub') ?? null;
-			let found: any = null;
+			const pickHub = (arr: HubNode[]) => arr.find((n) => n.label === 'fact:opencode-fractal-memory-hub') ?? null;
+			let found: HubNode | null = null;
 			try {
-				const j = await fetchJson<any>(`/api/search?q=${encodeURIComponent('fact:opencode-fractal-memory-hub')}&scope=all&mode=hybrid`);
-				const arr = Array.isArray(j) ? j : ((j as any).results ?? (j as any).nodes ?? []);
-				found = pickHub(arr);
+				const j = await fetchJson<unknown>(`/api/search?q=${encodeURIComponent('fact:opencode-fractal-memory-hub')}&scope=all&mode=hybrid`);
+				found = pickHub(toNodeArray(j));
 			} catch {}
-			const lj = await fetchJson<any>(`/api/nodes?scope=all&limit=10000`);
-			const all: any[] = Array.isArray(lj) ? lj : ((lj as any).nodes ?? (lj as any).results ?? []);
-			if (!found) found = all.find((n: any) => n.label === 'fact:opencode-fractal-memory-hub') ?? null;
+			const lj = await fetchJson<unknown>(`/api/nodes?scope=all&limit=10000`);
+			const all = toNodeArray(lj);
+			if (!found) found = pickHub(all);
 			hub = found;
 			if (!hub) throw new Error('fact:opencode-fractal-memory-hub not found');
 			const hubId = hub.id;
 			const hubLabel = hub.label;
-			const hasParent = (n: any, ids: Set<string>, labels: Set<string>) => {
-				const pids: string[] = n.parentIds ?? n.parent_ids ?? [];
-				return pids.some((pid: string) => ids.has(pid) || labels.has(pid));
+			const hasParent = (n: HubNode, ids: Set<string>, labels: Set<string>) => {
+				const pids = n.parentIds ?? n.parent_ids ?? [];
+				return pids.some((pid) => ids.has(pid) || labels.has(pid));
 			};
 			children = all
-				.filter((n: any) => {
-					const pids: string[] = n.parentIds ?? n.parent_ids ?? [];
+				.filter((n) => {
+					const pids = n.parentIds ?? n.parent_ids ?? [];
 					return pids.includes(hubId) || pids.includes(hubLabel);
 				})
-				.sort((a: any, b: any) => (a.label ?? '').localeCompare(b.label ?? ''));
-			const childIds = new Set(children.map((c: any) => c.id));
-			const childLabels = new Set(children.map((c: any) => c.label));
+				.sort((a, b) => (a.label ?? '').localeCompare(b.label ?? ''));
+			const childIds = new Set(children.map((c) => c.id));
+			const childLabels = new Set(children.map((c) => c.label));
 			leaves = all
-				.filter((n: any) => {
+				.filter((n) => {
 					if (n.id === hubId || childIds.has(n.id)) return false;
 					return hasParent(n, childIds, childLabels);
 				})
-				.sort((a: any, b: any) => (a.label ?? '').localeCompare(b.label ?? ''));
-		} catch (e: any) {
-			error = String(e?.message ?? e);
+				.sort((a, b) => (a.label ?? '').localeCompare(b.label ?? ''));
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
 			console.error('[hub] load failed', e);
 		} finally {
 			loading = false;

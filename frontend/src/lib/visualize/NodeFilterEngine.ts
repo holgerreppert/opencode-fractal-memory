@@ -1,5 +1,6 @@
 import { Logger } from '$lib/api/logger';
 import { TYPE_SHAPES, CUSTOM_TYPE_SHAPES } from '$lib/visualize/type-maps';
+import type { Node } from '$lib/stores/nodes.svelte';
 
 export class NodeFilterEngine {
   levels = new Set<number>();
@@ -17,7 +18,12 @@ export class NodeFilterEngine {
   private _allValues: { levels: number[]; types: string[]; customTypes: string[]; shapes: string[] } | null = null;
   onUpdate: (() => void) | null = null;
 
-  initFromStats(stats: any) {
+  initFromStats(stats: {
+    nodesPerLevel?: Record<string, number> | undefined;
+    nodesPerType?: Record<string, number> | undefined;
+    nodesPerCustomType?: Record<string, number> | undefined;
+    nodesPerShape?: Record<string, number> | undefined;
+  }) {
     this._allValues = {
       levels: Object.keys(stats.nodesPerLevel || {}).map(Number).sort((a, b) => a - b),
       types: Object.keys(stats.nodesPerType || {}).sort(),
@@ -39,30 +45,32 @@ export class NodeFilterEngine {
   selectAll() { if (!this._allValues) return; this.levels = new Set(this._allValues.levels); this.types = new Set(this._allValues.types); this.customTypes = new Set(this._allValues.customTypes); this.shapes = new Set(this._allValues.shapes); this.projects.clear(); this.hideAll = false; this.changed(); }
   clearAll() { this.levels.clear(); this.types.clear(); this.customTypes.clear(); this.shapes.clear(); this.projects.clear(); this.hideAll = true; this.changed(); }
   toggleAll(cat: 'level' | 'type' | 'customType' | 'shape') {
-    const all = (this._allValues as any)?.[cat === 'level' ? 'levels' : cat === 'type' ? 'types' : cat === 'customType' ? 'customTypes' : 'shapes'];
-    const set = cat === 'level' ? this.levels : cat === 'type' ? this.types : cat === 'customType' ? this.customTypes : this.shapes;
-    if (!all?.length) return; const allSelected = all.every((v: any) => (set as any).has(v));
-    if (allSelected) (set as any).clear(); else all.forEach((v: any) => (set as any).add(v)); this.changed();
+    const av = this._allValues;
+    if (!av) return;
+    const all: Array<number | string> = cat === 'level' ? av.levels : cat === 'type' ? av.types : cat === 'customType' ? av.customTypes : av.shapes;
+    const set: Set<number | string> = cat === 'level' ? this.levels : cat === 'type' ? this.types : cat === 'customType' ? this.customTypes : this.shapes;
+    if (!all.length) return; const allSelected = all.every((v) => set.has(v));
+    if (allSelected) set.clear(); else all.forEach((v) => set.add(v)); this.changed();
   }
   setSearchQuery(q: string) { this.searchQuery = (q || '').toLowerCase(); if (this.searchQuery) this.hideAll = false; this.changed(); }
   setServerSearchIds(ids: Set<string> | null) { this.serverSearchIds = ids; this.changed(); }
-  private toggle(set: Set<any>, v: any) { if (set.has(v)) set.delete(v); else set.add(v); this.changed(); }
+  private toggle<T>(set: Set<T>, v: T) { if (set.has(v)) set.delete(v); else set.add(v); this.changed(); }
   private changed() {
     if (this.levels.size || this.types.size || this.customTypes.size || this.shapes.size || this.projects.size || this.searchQuery) this.hideAll = false;
     this.onUpdate?.();
   }
-  private getShape(node: any): string {
-    const c = node.metadata?.customType; if (c && CUSTOM_TYPE_SHAPES[c]) return CUSTOM_TYPE_SHAPES[c];
-    return TYPE_SHAPES[node.type] ?? 'sphere';
+  private getShape(node: Node): string {
+    const c = node.metadata?.customType; if (typeof c === 'string' && CUSTOM_TYPE_SHAPES[c]) return CUSTOM_TYPE_SHAPES[c];
+    return (node.type ? TYPE_SHAPES[node.type] : undefined) ?? 'sphere';
   }
-  matches(node: any): boolean {
+  matches(node: Node): boolean {
     if (!node || this.hideAll) return false;
-    if (this.levels.size && !this.levels.has(node.level)) return false;
+    if (this.levels.size && (node.level === undefined || !this.levels.has(node.level))) return false;
     if (this.types.size && !this.types.has(node.type || 'unknown')) return false;
-    if (this.customTypes.size) { const ct = node.metadata?.customType; if (ct && !this.customTypes.has(ct)) return false; }
+    if (this.customTypes.size) { const ct = node.metadata?.customType; if (typeof ct === 'string' && !this.customTypes.has(ct)) return false; }
     if (this.shapes.size && !this.shapes.has(this.getShape(node))) return false;
     if (this.projects.size) { const p = node.projectName || '(default)'; if (!this.projects.has(p)) return false; }
-    const norm = (v: any) => (v == null || v === '' ? null : v);
+    const norm = (v: string | null | undefined): string | null => (v == null || v === '' ? null : v);
     if (norm(this.supertypeFilter) !== null && norm(node.supertype) !== norm(this.supertypeFilter)) return false;
     if (norm(this.sourceFilter) !== null && norm(node.source) !== norm(this.sourceFilter)) return false;
     if (norm(this.domainFilter) !== null && norm(node.domain) !== norm(this.domainFilter)) return false;
@@ -72,5 +80,5 @@ export class NodeFilterEngine {
     }
     return true;
   }
-  apply(data: any[]) { return data.filter((n) => this.matches(n)); }
+  apply(data: Node[]) { return data.filter((n) => this.matches(n)); }
 }

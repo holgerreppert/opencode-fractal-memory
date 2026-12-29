@@ -2,18 +2,29 @@
 	import { Logger } from '$lib/api/logger';
 	import { onMount } from 'svelte';
 	const BASE = '';
-	let metrics: any[] = $state([]);
+	/** one row of /api/injection-quality — the fields this page reads (see InjectionStore.InjectionMetric) */
+	type InjectionQualityMetric = {
+		timestamp: string | number;
+		rerankStrategy?: string | null;
+		rerankScores?: number[];
+		preRerankIds?: string[];
+		injectedNodeCount?: number;
+		injectedNodeTypes?: Record<string, number>;
+		rerankDurationMs?: number;
+		queryText?: string | null;
+	};
+	let metrics: InjectionQualityMetric[] = $state([]);
 	let loading = $state(true);
 	let error = $state('');
 	let showRaw = $state(false);
 	// derived aggregates
 	let total = $derived(metrics.length);
-	let withRerank = $derived(metrics.filter((m:any)=> m.rerankStrategy));
-	let strategies = $derived([...new Set(withRerank.map((m:any)=> m.rerankStrategy).filter(Boolean))]);
-	let allScores = $derived(metrics.flatMap((m:any)=> m.rerankScores ?? []));
+	let withRerank = $derived(metrics.filter((m)=> m.rerankStrategy));
+	let strategies = $derived([...new Set(withRerank.map((m)=> m.rerankStrategy).filter(Boolean))]);
+	let allScores = $derived(metrics.flatMap((m)=> m.rerankScores ?? []));
 	let avgScore = $derived(allScores.length ? (allScores.reduce((a:number,b:number)=>a+b,0)/allScores.length).toFixed(3) : '—');
-	let totalReranked = $derived(withRerank.reduce((s:number,m:any)=> s + (m.preRerankIds?.length ?? m.injectedNodeCount ?? 0),0));
-	let totalSelected = $derived(metrics.reduce((s:number,m:any)=> s + (m.injectedNodeCount ?? 0),0));
+	let totalReranked = $derived(withRerank.reduce((s,m)=> s + (m.preRerankIds?.length ?? m.injectedNodeCount ?? 0),0));
+	let totalSelected = $derived(metrics.reduce((s,m)=> s + (m.injectedNodeCount ?? 0),0));
 	let passRate = $derived(totalReranked ? ((totalSelected/totalReranked)*100).toFixed(1) : '—');
 	let typeDist = $derived((()=>{ const d:Record<string,number>={}; for(const m of metrics) if(m.injectedNodeTypes) for(const [t,c] of Object.entries(m.injectedNodeTypes as Record<string,number>)) d[t]=(d[t]??0)+c; return Object.entries(d).sort((a,b)=>b[1]-a[1]); })());
 	let stratCounts = $derived((()=>{ const c:Record<string,number>={}; for(const m of metrics){ const s=m.rerankStrategy||'none'; c[s]=(c[s]??0)+1;} return Object.entries(c).sort((a,b)=>b[1]-a[1]); })());
@@ -27,7 +38,7 @@
 			const j = await r.json();
 			metrics = j.metrics ?? j ?? [];
 			Logger.debug('[quality] metrics', metrics.length);
-		} catch(e:any){ error=String(e?.message??e); Logger.warn('[quality] failed', e); }
+		} catch(e){ error= e instanceof Error ? e.message : String(e); Logger.warn('[quality] failed', e); }
 		finally { loading=false; }
 	});
 	function bar(p:number){ return `width:${Math.max(2,p*100)}%`; }
@@ -51,12 +62,12 @@
 			<div class="card preset-tonal p-4"><div class="text-xs opacity-70">Total injections</div><div class="h2">{total}</div><div class="text-[11px] opacity-70">{withRerank.length} with rerank · {strategies.join(', ')||'—'}</div></div>
 			<div class="card preset-tonal p-4"><div class="text-xs opacity-70">Pass rate</div><div class="h2">{passRate}%</div><div class="text-[11px] opacity-70">{totalSelected} / {totalReranked || '—'} selected</div></div>
 			<div class="card preset-tonal p-4"><div class="text-xs opacity-70">Avg rerank score</div><div class="h2">{avgScore}</div><div class="text-[11px] opacity-70">{allScores.length} scores</div></div>
-			<div class="card preset-tonal p-4"><div class="text-xs opacity-70">Node types injected</div><div class="text-sm mt-1 flex flex-wrap gap-1">{#each typeDist.slice(0,6) as [t,c]}<span class="badge preset-filled-surface-200 text-[10px]">{t}:{c}</span>{/each}{#if typeDist.length===0}<span class="text-xs opacity-70">—</span>{/if}</div></div>
+			<div class="card preset-tonal p-4"><div class="text-xs opacity-70">Node types injected</div><div class="text-sm mt-1 flex flex-wrap gap-1">{#each typeDist.slice(0,6) as [t,c], i (i)}<span class="badge preset-filled-surface-200 text-[10px]">{t}:{c}</span>{/each}{#if typeDist.length===0}<span class="text-xs opacity-70">—</span>{/if}</div></div>
 		</div>
 		<div class="card preset-outlined-surface-200 p-4 space-y-3">
 			<div class="grid md:grid-cols-2 gap-4 text-xs">
-				<div><div class="font-bold opacity-80 mb-1">By strategy</div>{#each stratCounts as [s,c]}<div class="flex justify-between border-b border-surface-200 dark:border-surface-700 py-1"><span class="badge preset-tonal text-[10px]">{s}</span><span>{c}</span></div>{/each}</div>
-				<div><div class="font-bold opacity-80 mb-1">Top types</div>{#each typeDist.slice(0,8) as [t,c]}<div class="flex justify-between border-b py-1"><span>{t}</span><span class="badge preset-filled-primary-500 text-[10px]">{c}</span></div>{/each}</div>
+				<div><div class="font-bold opacity-80 mb-1">By strategy</div>{#each stratCounts as [s,c], i (i)}<div class="flex justify-between border-b border-surface-200 dark:border-surface-700 py-1"><span class="badge preset-tonal text-[10px]">{s}</span><span>{c}</span></div>{/each}</div>
+				<div><div class="font-bold opacity-80 mb-1">Top types</div>{#each typeDist.slice(0,8) as [t,c], i (i)}<div class="flex justify-between border-b py-1"><span>{t}</span><span class="badge preset-filled-primary-500 text-[10px]">{c}</span></div>{/each}</div>
 			</div>
 		</div>
 		<!-- Charts — simple bar rows (no external deps) -->
@@ -66,7 +77,7 @@
 				{#if scoreBuckets.length===0}<div class="text-xs opacity-70">No scores</div>
 				{:else}
 					<div class="space-y-1">
-						{#each scoreBuckets as [k,c]}
+						{#each scoreBuckets as [k,c], i (i)}
 							{@const max = Math.max(...scoreBuckets.map(([,v])=>v))}
 							<div class="flex items-center gap-2 text-xs"><span class="w-[88px] font-mono text-[11px] opacity-80">{k}</span><div class="flex-1 h-3 bg-surface-200 dark:bg-surface-700 rounded-full overflow-hidden"><div class="h-full bg-primary-500 rounded-full" style={bar(c/max)}></div></div><span class="w-6 text-right text-[11px]">{c}</span></div>
 						{/each}
@@ -78,7 +89,7 @@
 				{#if stratAvgs.length===0}<div class="text-xs opacity-70">No rerank scores</div>
 				{:else}
 					<div class="space-y-1">
-						{#each stratAvgs as [k,avg]}
+						{#each stratAvgs as [k,avg], i (i)}
 							<div class="flex items-center gap-2 text-xs"><span class="w-[88px] badge preset-tonal text-[10px]">{k}</span><div class="flex-1 h-3 bg-surface-200 dark:bg-surface-700 rounded-full overflow-hidden"><div class="h-full bg-secondary-500 rounded-full" style={bar(avg)}></div></div><span class="w-10 text-right font-mono text-[11px]">{avg.toFixed(3)}</span></div>
 						{/each}
 					</div>
@@ -89,7 +100,7 @@
 				{#if dayCounts.length===0}<div class="text-xs opacity-70">No days</div>
 				{:else}
 					<div class="space-y-1">
-						{#each dayCounts as [d,c]}
+						{#each dayCounts as [d,c], i (i)}
 							{@const max = Math.max(...dayCounts.map(([,v])=>v))}
 							<div class="flex items-center gap-2 text-xs"><span class="w-[88px] text-[11px] opacity-80">{d}</span><div class="flex-1 h-3 bg-surface-200 dark:bg-surface-700 rounded-full overflow-hidden"><div class="h-full bg-tertiary-500 rounded-full" style={bar(c/max)}></div></div><span class="w-6 text-right text-[11px]">{c}</span></div>
 						{/each}
@@ -101,7 +112,7 @@
 				{#if typeDist.length===0}<div class="text-xs opacity-70">—</div>
 				{:else}
 					<div class="space-y-1">
-						{#each typeDist as [t,c]}
+						{#each typeDist as [t,c], i (i)}
 							{@const max = Math.max(...typeDist.map(([,v])=>v))}
 							<div class="flex items-center gap-2 text-xs"><span class="w-[88px] text-[11px]">{t}</span><div class="flex-1 h-3 bg-surface-200 dark:bg-surface-700 rounded-full overflow-hidden"><div class="h-full bg-success-500 rounded-full" style={bar(c/max)}></div></div><span class="w-6 text-right text-[11px]">{c}</span></div>
 						{/each}
@@ -116,7 +127,7 @@
 				<table class="table table-hover w-full text-xs">
 					<thead><tr class="opacity-70"><th class="text-left p-2">Time</th><th class="text-left p-2">Strategy</th><th class="text-right p-2">Count</th><th class="text-right p-2">Scores</th><th class="text-right p-2">Duration</th><th class="text-left p-2">Types</th><th class="text-left p-2">Query</th></tr></thead>
 					<tbody>
-						{#each metrics.slice(0,50) as m}
+						{#each metrics.slice(0,50) as m, i (i)}
 							<tr class="hover:preset-tonal">
 								<td class="p-2 font-mono text-[11px] opacity-80">{new Date(m.timestamp).toLocaleTimeString()}</td>
 								<td class="p-2"><span class="badge preset-tonal text-[10px]">{m.rerankStrategy ?? 'none'}</span></td>

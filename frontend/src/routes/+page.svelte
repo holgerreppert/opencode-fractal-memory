@@ -6,12 +6,12 @@
   import NodeListPanel from '$lib/components/visualize/NodeListPanel.svelte';
   import DetailPanel from '$lib/components/visualize/DetailPanel.svelte';
   import Modal from '$lib/components/ui/Modal.svelte';
-  import { nodesStore } from '$lib/stores/nodes.svelte';
+  import { nodesStore, type Node } from '$lib/stores/nodes.svelte';
   import { isBrainRegion } from '$lib/visualize/regions';
   import { Logger } from '$lib/api/logger';
   import { onMount } from 'svelte';
   let query = $state(''); let scope = $state('project'); let layout = $state('hub');
-  let selected: any = $state(null);
+  let selected: Node | null = $state(null);
   let listOpen = $state(false);
   let detailOpen = $state(false);
   onMount(() => nodesStore.load());
@@ -27,7 +27,7 @@
     }
     return () => { if (searchTimer) clearTimeout(searchTimer); };
   });
-  function onSelect(n:any){ selected=n; detailOpen=true; Logger.debug('[detail] select', n.label); }
+  function onSelect(n: Node){ selected=n; detailOpen=true; Logger.debug('[detail] select', n.label); }
   // brain-lobe click in the brain layout — toggle: same lobe again clears the filter
   function onRegionSelect(region: string) {
     if (!isBrainRegion(region)) return;

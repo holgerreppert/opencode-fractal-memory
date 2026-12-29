@@ -3,7 +3,29 @@ import { api } from '$lib/api/accessapi';
 import { Logger } from '$lib/api/logger';
 import { getBrainRegion } from '$lib/visualize/regions';
 
-export type Node = { id: string; label: string; content: string; type?: string; supertype?: string; level?: number; importance?: number; domain?: string; confidence?: number };
+export type Node = {
+  id: string;
+  label: string;
+  content: string;
+  type?: string;
+  supertype?: string;
+  level?: number;
+  importance?: number;
+  domain?: string;
+  confidence?: number;
+  source?: string | null;
+  /** fields the visualizers / detail panels read */
+  accessCount?: number;
+  category?: string | null;
+  tags?: string[] | null;
+  sticky?: boolean;
+  scope?: string;
+  projectName?: string | null;
+  parentIds?: string[] | null;
+  /** raw API alias when the backend sends snake_case */
+  parent_ids?: string[] | null;
+  metadata?: Record<string, unknown> | null;
+};
 
 class NodesStore {
   query = $state('');
@@ -72,7 +94,7 @@ class NodesStore {
     try {
       const params: Record<string, string> = { scope: effScope, limit: '200' };
       if (effScope === 'project' && proj) params.project_name = proj;
-      const res: any = await api.listNodes(params);
+      const res = (await api.listNodes(params)) as unknown as unknown[] | { nodes?: unknown[]; results?: unknown[] };
       const arr = Array.isArray(res) ? res : (res.nodes ?? res.results ?? []);
       this.nodes = arr as Node[];
       Logger.debug('[nodes] load', effScope, proj ?? '', this.nodes.length, (performance.now() - t0).toFixed(0) + 'ms');
@@ -99,7 +121,7 @@ class NodesStore {
     try {
       const sc = opts.scope ?? this.scope;
       const m = opts.mode ?? this.searchMode;
-      const res: any = await api.search(q, sc, m);
+      const res = (await api.search(q, sc, m)) as unknown as unknown[] | { nodes?: unknown[]; results?: unknown[] };
       const arr = Array.isArray(res) ? res : (res.results ?? res.nodes ?? []);
       this.nodes = arr as Node[];
       Logger.debug('[nodes] search', q, sc, m, this.nodes.length, (performance.now() - t0).toFixed(0) + 'ms');
@@ -113,10 +135,10 @@ class NodesStore {
   }
   setScope(raw: string, projectName: string | null = null) {
     if (raw.startsWith('project:')) {
-      this.scope = 'project' as any;
+      this.scope = 'project';
       this.currentProject = raw.slice(8);
     } else {
-      this.scope = raw as any;
+      this.scope = raw;
       this.currentProject = projectName;
     }
     this.activeTypes = new Set();

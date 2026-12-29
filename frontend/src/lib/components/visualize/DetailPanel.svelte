@@ -2,7 +2,10 @@
 	import { Logger } from '$lib/api/logger';
 	import { fetchJson } from '$lib/api/accessapi';
 	import DotModal from './DotModal.svelte';
-	let { node = null, onClose } = $props<{ node: any | null; onClose: () => void }>();
+	import type { Node } from '$lib/stores/nodes.svelte';
+	/** store Node + the hub leaves' summary/keywords (same shape the hub page passes down) */
+	type DetailNode = Node & { summary?: string | null; keywords?: string | null };
+	let { node = null, onClose } = $props<{ node: DetailNode | null; onClose: () => void }>();
 	// draft is seeded when Edit is opened — +page wraps this panel in {#key node.id},
 	// so a new node remounts here and no reset-on-change effect is needed
 	let editing = $state(false);

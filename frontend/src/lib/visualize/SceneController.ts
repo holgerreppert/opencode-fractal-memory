@@ -4,14 +4,17 @@ import { loadBrainRegions } from './glb-loader';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getBrainRegion } from './regions';
 import { TYPE_SHAPES, TYPE_COLORS, LEVEL_COLORS, CUSTOM_TYPE_COLORS, CUSTOM_TYPE_SHAPES } from './type-maps';
+import type { Node } from '$lib/stores/nodes.svelte';
 
 // TYPE_REGION lives in ./regions.ts (shared with the nodes store's brain-lobe filter)
-function disposeMaterial(m: any) {
+type DisposableMaterial = THREE.Material & { map?: { dispose(): void } | null };
+type Renderable = THREE.Object3D & { geometry?: { dispose(): void } | undefined; material?: THREE.Material | THREE.Material[] | undefined };
+function disposeMaterial(m: DisposableMaterial) {
 	if (!m) return;
 	if (m.map?.dispose) m.map.dispose();
 	if (m.dispose) m.dispose();
 }
-function disposeObjectResources(obj: any) {
+function disposeObjectResources(obj: Renderable) {
 	if (!obj) return;
 	if (obj.geometry?.dispose) obj.geometry.dispose();
 	if (Array.isArray(obj.material)) obj.material.forEach(disposeMaterial);
@@ -43,10 +46,10 @@ function computeShellRadii(counts: Record<number, number>) {
 	lv.forEach((l, i) => (out[l] = base * (1 + i * 0.7)));
 	return out;
 }
-function getNodeSize(n: any) {
+function getNodeSize(n: Node) {
 	return Math.max(3, Math.min(3 + (n.importance ?? 0.5) * 2 + Math.min((n.accessCount ?? 0) * 0.4, 8), 24));
 }
-function getGeometry(THREE: any, shape: string, size: number) {
+function getGeometry(shape: string, size: number) {
 	try {
 		switch (shape) {
 			case 'box': return new THREE.BoxGeometry(size * 1.5, size * 1.5, size * 1.5);
@@ -69,7 +72,7 @@ function subdivideGeometry(geom: THREE.BufferGeometry): THREE.BufferGeometry {
 	if (!idx) return geom;
 	const oldPos = pos.array as Float32Array;
 	const oldIdx = idx.array as Uint16Array | Uint32Array;
-	const newPos: number[] = Array.from(oldPos as any);
+	const newPos: number[] = Array.from(oldPos);
 	const midCache = new Map<string, number>();
 	function mid(a: number, b: number): number {
 		const key = a < b ? `${a}_${b}` : `${b}_${a}`;
@@ -132,7 +135,7 @@ function laplacianSmooth(geom: THREE.BufferGeometry, iterations = 2, lambda = 0.
 	return geom;
 }
 
-function createTextSprite(THREE: any, text: string, color: number, big = false) {
+function createTextSprite(text: string, color: number, big = false) {
 	const canvas = document.createElement('canvas');
 	const ctx = canvas.getContext('2d')!;
 	canvas.width = big ? 512 : 256; canvas.height = big ? 128 : 64;
@@ -178,7 +181,7 @@ export class SceneController {
 	// window.filterEngine globals: they leaked after unmount, and filterEngine was
 	// never set by the Svelte app at all, so lobe clicks silently no-opped)
 	tooltipEl: HTMLElement | null = null;
-	onSelect: ((node: any) => void) | null = null;
+	onSelect: ((node: Node) => void) | null = null;
 	onRegionSelect: ((region: string) => void) | null = null;
 	private _rafId = 0;
 	private _disposed = false;
@@ -190,12 +193,15 @@ export class SceneController {
 	_isDragging = false;
 	_dragMoved = 0;
 	_prevMouse = { x: 0, y: 0 };
+	_lastMouseX = 0;
+	_lastMouseY = 0;
+	_edgeSeen = new Set<string>();
 	_keys: Record<string, boolean> = { w: false, a: false, s: false, d: false, q: false, e: false };
 	_moveSpeed = 2;
 
 	constructor(private canvas: HTMLCanvasElement) {
 		this.scene.background = new THREE.Color(0x0a0a0f);
-		(this.scene as any).fog = new THREE.FogExp2(0x0a0a0f, 0.0006);
+		this.scene.fog = new THREE.FogExp2(0x0a0a0f, 0.0006);
 		const r = canvas.getBoundingClientRect();
 		this.camera = new THREE.PerspectiveCamera(60, r.width / r.height, 0.1, 2000);
 		this.camera.position.set(0, 100, 300);
@@ -232,7 +238,7 @@ export class SceneController {
 					});
 					const mesh = new THREE.Mesh(r.geometry, mat);
 					mesh.name = r.name;
-					(mesh as any).userData.brainRegion = r.name;
+					mesh.userData.brainRegion = r.name;
 					group.add(mesh);
 				}
 				this.brainMeshGroup = group;
@@ -317,24 +323,24 @@ export class SceneController {
 
 	onMouseMove(e: MouseEvent) {
 		const rect = this.renderer.domElement.getBoundingClientRect();
-		(this as any)._lastMouseX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-		(this as any)._lastMouseY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-		this.mouse.x = (this as any)._lastMouseX; this.mouse.y = (this as any)._lastMouseY;
+		this._lastMouseX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+		this._lastMouseY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+		this.mouse.x = this._lastMouseX; this.mouse.y = this._lastMouseY;
 		this.raycaster.setFromCamera(this.mouse, this.camera);
-		const meshes = this.nodeObjects.filter((o) => (o as any).isMesh);
-		const hits = this.raycaster.intersectObjects(meshes as any);
+		const meshes = this.nodeObjects.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh);
+		const hits = this.raycaster.intersectObjects(meshes);
 		const tip = this.tooltipEl ?? document.getElementById('tooltip');
-		let brainHit: any = null;
+		let brainHit: THREE.Object3D | null = null;
 		if (this.brainMeshGroup && this.layoutMode === 'brain') {
-			const brainMeshes: THREE.Mesh[] = []; this.brainMeshGroup.traverse((c: any) => { if (c.isMesh) brainMeshes.push(c); });
-			const bh = this.raycaster.intersectObjects(brainMeshes as any); if (bh.length > 0) brainHit = bh[0].object;
+			const brainMeshes: THREE.Mesh[] = []; this.brainMeshGroup.traverse((c) => { if (c instanceof THREE.Mesh) brainMeshes.push(c); });
+			const bh = this.raycaster.intersectObjects(brainMeshes); if (bh.length > 0) brainHit = bh[0].object;
 		}
 		if (hits.length > 0) {
 			const obj = hits[0].object as THREE.Mesh;
-			const nd = (obj as any).userData.nodeData;
+			const nd: Node = obj.userData.nodeData;
 			if (this.hovered !== obj) {
-				if (this.hovered && this.hovered !== this.selected) (this.hovered.material as any).emissiveIntensity = 0.2;
-				this.hovered = obj; if (obj !== this.selected) (obj.material as any).emissiveIntensity = 0.5;
+				if (this.hovered && this.hovered !== this.selected) (this.hovered.material as THREE.MeshPhongMaterial).emissiveIntensity = 0.2;
+				this.hovered = obj; if (obj !== this.selected) (obj.material as THREE.MeshPhongMaterial).emissiveIntensity = 0.5;
 			}
 			if (tip) {
 				tip.style.display = 'block'; tip.style.left = e.clientX + 15 + 'px'; tip.style.top = e.clientY + 15 + 'px';
@@ -346,7 +352,7 @@ export class SceneController {
 			}
 		} else if (brainHit) {
 			const regionName = brainHit.userData.brainRegion || brainHit.name;
-			if (this.hovered && this.hovered !== this.selected) (this.hovered.material as any).emissiveIntensity = 0.2;
+			if (this.hovered && this.hovered !== this.selected) (this.hovered.material as THREE.MeshPhongMaterial).emissiveIntensity = 0.2;
 			this.hovered = null;
 			if (tip) {
 				tip.style.display = 'block'; tip.style.left = e.clientX + 15 + 'px'; tip.style.top = e.clientY + 15 + 'px';
@@ -357,7 +363,7 @@ export class SceneController {
 				tip.appendChild(em);
 			}
 		} else {
-			if (this.hovered && this.hovered !== this.selected) (this.hovered.material as any).emissiveIntensity = 0.2;
+			if (this.hovered && this.hovered !== this.selected) (this.hovered.material as THREE.MeshPhongMaterial).emissiveIntensity = 0.2;
 			this.hovered = null; if (tip) tip.style.display = 'none';
 		}
 	}
@@ -372,10 +378,10 @@ export class SceneController {
 			this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
 			this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 			this.raycaster.setFromCamera(this.mouse, this.camera);
-			const brainMeshes: THREE.Mesh[] = []; this.brainMeshGroup.traverse((c: any) => { if (c.isMesh) brainMeshes.push(c); });
-			const hits = this.raycaster.intersectObjects(brainMeshes as any);
+			const brainMeshes: THREE.Mesh[] = []; this.brainMeshGroup.traverse((c) => { if (c instanceof THREE.Mesh) brainMeshes.push(c); });
+			const hits = this.raycaster.intersectObjects(brainMeshes);
 			if (hits.length > 0) {
-				const region = (hits[0].object as any).userData.brainRegion || (hits[0].object as any).name;
+				const region = hits[0].object.userData.brainRegion || hits[0].object.name;
 				// lobe click → Svelte side filters via nodesStore (replaces dead window.filterEngine path)
 				this.onRegionSelect?.(region);
 			}
@@ -384,8 +390,8 @@ export class SceneController {
 
 	highlight() {
 		this.nodeObjects.forEach((o) => {
-			if ((o as any).isMesh && (o as any).userData.nodeData) {
-				if (o === this.selected) (o as any).material.emissiveIntensity = 0.8; else if (o !== this.hovered) (o as any).material.emissiveIntensity = 0.2;
+			if (o instanceof THREE.Mesh && o.userData.nodeData) {
+				if (o === this.selected) (o.material as THREE.MeshPhongMaterial).emissiveIntensity = 0.8; else if (o !== this.hovered) (o.material as THREE.MeshPhongMaterial).emissiveIntensity = 0.2;
 			}
 		});
 	}
@@ -401,8 +407,8 @@ export class SceneController {
 		// resources are disposed only in dispose() below
 	}
 
-	buildFromData(data: any[], mode = 'shell') {
-		(this as any)._edgeSeen = new Set<string>();
+	buildFromData(data: Node[], mode = 'shell') {
+		this._edgeSeen = new Set<string>();
 		this.clear();
 		this.layoutMode = mode;
 		if (!data.length) { Logger.debug('[scene] no data'); return; }
@@ -417,21 +423,21 @@ export class SceneController {
 		Logger.debug('[scene] built', data.length, 'mode', mode, 'edges', this.edgeObjects.length);
 	}
 
-	computeShell(data: any[]) {
-		const levelGroups: Record<number, any[]> = {}; const levelCounts: Record<number, number> = {};
+	computeShell(data: Node[]) {
+		const levelGroups: Record<number, Node[]> = {}; const levelCounts: Record<number, number> = {};
 		for (const n of data) { if (!n) continue; const lvl = n.level ?? 3; (levelGroups[lvl] ??= []).push(n); levelCounts[lvl] = (levelCounts[lvl] ?? 0) + 1; }
 		const radii = computeShellRadii(levelCounts); this.shellRadii = radii;
 		const counters: Record<number, number> = {};
 		for (const n of data) { if (!n) continue; const lvl = n.level ?? 3; const count = levelCounts[lvl]; const idx = counters[lvl] ?? 0; counters[lvl] = idx + 1; const r = radii[lvl] ?? 120; this.nodePositions.set(n.id, fibonacciSphere(idx, count, r, THREE)); this.nodeVelocities.set(n.id, new THREE.Vector3(0, 0, 0)); }
 	}
 
-	computeTypeCluster(data: any[]) {
-		const byType: Record<string, any[]> = {}; for (const n of data) { const t = n.type || 'unknown'; (byType[t] ??= []).push(n); }
+	computeTypeCluster(data: Node[]) {
+		const byType: Record<string, Node[]> = {}; for (const n of data) { const t = n.type || 'unknown'; (byType[t] ??= []).push(n); }
 		const types = Object.keys(byType); const centers: Record<string, THREE.Vector3> = {};
 		types.forEach((t, i) => (centers[t] = fibonacciSphere(i, types.length, 180, THREE)));
 		for (const t of types) {
 			const list = byType[t]; const c = centers[t];
-			const byLv: Record<number, any[]> = {}; const cnts: Record<number, number> = {};
+			const byLv: Record<number, Node[]> = {}; const cnts: Record<number, number> = {};
 			for (const n of list) { const l = n.level ?? 3; (byLv[l] ??= []).push(n); cnts[l] = (cnts[l] ?? 0) + 1; }
 			const sorted = Object.keys(cnts).map(Number).sort((a, b) => a - b);
 			const maxCount = sorted.length ? Math.max(...sorted.map((l) => cnts[l])) : 1;
@@ -444,43 +450,43 @@ export class SceneController {
 		this.shellRadii = {};
 	}
 
-	computeForce(data: any[]) {
+	computeForce(data: Node[]) {
 		data.forEach((n, i) => { this.nodePositions.set(n.id, fibonacciSphere(i, data.length, 80, THREE)); this.nodeVelocities.set(n.id, new THREE.Vector3(0, 0, 0)); });
 	}
 
 	// hub — crystal-clear fine-grained network: hub center → L1 arch/convention ring → L2 leaves per-parent clusters + others on outer shell
-	computeHubLayout(data: any[]) {
-		const hub = data.find((n:any) => n.label === 'fact:opencode-fractal-memory-hub') || data.find((n:any) => n.label?.includes('fractal-memory-hub'));
+	computeHubLayout(data: Node[]) {
+		const hub = data.find((n) => n.label === 'fact:opencode-fractal-memory-hub') || data.find((n) => n.label?.includes('fractal-memory-hub'));
 		if (!hub) { this.computeShell(data); return; }
-		const children = data.filter((n:any) => {
-			const pids:string[] = n.parentIds ?? (n as any).parent_ids ?? [];
+		const children = data.filter((n) => {
+			const pids:string[] = n.parentIds ?? n.parent_ids ?? [];
 			return pids.includes(hub.id) || pids.includes(hub.label);
 		});
-		const childIds = new Set(children.map((c:any) => c.id));
-		const childLabels = new Set(children.map((c:any) => c.label));
-		const leaves = data.filter((n:any) => {
+		const childIds = new Set(children.map((c) => c.id));
+		const childLabels = new Set(children.map((c) => c.label));
+		const leaves = data.filter((n) => {
 			if (n.id === hub.id || childIds.has(n.id)) return false;
-			const pids:string[] = n.parentIds ?? (n as any).parent_ids ?? [];
+			const pids:string[] = n.parentIds ?? n.parent_ids ?? [];
 			return pids.some((pid:string) => childIds.has(pid) || childLabels.has(pid));
 		});
 		// hub at origin — hub-filtered view: ONLY hub → L1 → L2 (no others, per user)
 		this.nodePositions.set(hub.id, new THREE.Vector3(0, 0, 0)); this.nodeVelocities.set(hub.id, new THREE.Vector3(0,0,0));
 		// L1 ring around hub — radius 95
-		children.forEach((c:any, i:number) => {
+		children.forEach((c, i) => {
 			const p = fibonacciSphere(i, children.length || 1, 95, THREE);
 			this.nodePositions.set(c.id, p); this.nodeVelocities.set(c.id, new THREE.Vector3(0,0,0));
 		});
 		// L2 leaves clustered around their L1 parent (radius 28, fibonacci per parent)
-		const leavesByParent: Record<string, any[]> = {};
+		const leavesByParent: Record<string, Node[]> = {};
 		for (const l of leaves) {
-			const pids:string[] = (l.parentIds ?? (l as any).parent_ids ?? []) as string[];
-			const parentId = children.find((c:any) => pids.includes(c.id) || pids.includes(c.label))?.id || children[0]?.id;
+			const pids:string[] = l.parentIds ?? l.parent_ids ?? [];
+			const parentId = children.find((c) => pids.includes(c.id) || pids.includes(c.label))?.id || children[0]?.id;
 			if (!parentId) continue;
 			(leavesByParent[parentId] ??= []).push(l);
 		}
 		for (const [pid, list] of Object.entries(leavesByParent)) {
 			const center = this.nodePositions.get(pid) ?? new THREE.Vector3(0,0,0);
-			list.forEach((l:any, i:number) => {
+			list.forEach((l, i) => {
 				const local = fibonacciSphere(i, list.length || 1, 28, THREE);
 				const pos = new THREE.Vector3().copy(center).add(local);
 				const dir = pos.clone().normalize().multiplyScalar(2);
@@ -493,12 +499,12 @@ export class SceneController {
 	}
 
 	// synthetic edges from parentIds — always shown (hub + general connections)
-	buildParentEdges(data: any[]) {
-		const idSet = new Set(data.map((n:any)=>n.id));
-		const labelToId = new Map(data.map((n:any)=> [n.label, n.id] as const));
+	buildParentEdges(data: Node[]) {
+		const idSet = new Set(data.map((n)=>n.id));
+		const labelToId = new Map(data.map((n)=> [n.label, n.id] as const));
 		let added = 0;
 		for (const n of data) {
-			const pids:string[] = n.parentIds ?? (n as any).parent_ids ?? [];
+			const pids:string[] = n.parentIds ?? n.parent_ids ?? [];
 			for (const pid of pids) {
 				const src = labelToId.get(pid) ?? pid;
 				if (!idSet.has(src) || src === n.id) continue;
@@ -506,21 +512,21 @@ export class SceneController {
 				if (!sp || !tp) continue;
 				// avoid duplicating if buildEdges already added this pair
 				const key = `${src}->${n.id}`;
-				if ((this as any)._edgeSeen?.has(key)) continue;
+				if (this._edgeSeen.has(key)) continue;
 				const g = new THREE.BufferGeometry().setFromPoints([sp.clone(), tp.clone()]);
-				const isHubEdge = src === data.find((x:any)=>x.label==='fact:opencode-fractal-memory-hub')?.id || pid === 'fact:opencode-fractal-memory-hub';
+				const isHubEdge = src === data.find((x)=>x.label==='fact:opencode-fractal-memory-hub')?.id || pid === 'fact:opencode-fractal-memory-hub';
 				const m = new THREE.LineBasicMaterial({ color: isHubEdge ? 0x4a9eff : 0x888888, transparent: true, opacity: isHubEdge ? 0.85 : 0.28 });
-				const line = new THREE.Line(g, m); (line as any).userData = { source: src, target: n.id, edgeType: 'parent' };
+				const line = new THREE.Line(g, m); line.userData = { source: src, target: n.id, edgeType: 'parent' };
 				this.scene.add(line); this.edgeObjects.push(line); added++;
-				((this as any)._edgeSeen ??= new Set()).add(key);
+				this._edgeSeen.add(key);
 			}
 		}
 		if (added) Logger.debug('[scene] parent edges', added);
 	}
 
 	// EXACT 1:1 from app.js _showBrainLayout — nodes INSIDE lobes, not shells
-	showBrainLayout(data: any[]) {
-		const regionNodes: Record<string, any[]> = {};
+	showBrainLayout(data: Node[]) {
+		const regionNodes: Record<string, Node[]> = {};
 		for (const node of data) { if (!node) continue; const r = getBrainRegion(node); (regionNodes[r] ??= []).push(node); }
 		const scale = 2.5;
 		this._brainScale = scale;
@@ -528,15 +534,15 @@ export class SceneController {
 		this._brainRegionCentroids = {};
 		this._brainRegionLabels = {};
 		for (const [region, nodes] of Object.entries(regionNodes)) {
-			const info = (REGION_META as any)[region] || (REGION_META as any).frontal;
+			const info = REGION_META[region] || REGION_META.frontal;
 			const center = info.center.clone().multiplyScalar(scale);
 			this._brainRegionCentroids[region] = center;
 			const count = nodes.length;
 			const radius = Math.max(15, Math.sqrt(count) * 6);
-			const label = createTextSprite(THREE, info.label, info.color, true);
+			const label = createTextSprite(info.label, info.color, true);
 			label.position.set(center.x, center.y + 50, center.z);
 			this.scene.add(label); this.regionObjects.push(label); this._brainRegionLabels[region] = label;
-			nodes.forEach((node: any, idx: number) => {
+			nodes.forEach((node, idx) => {
 				this._brainNodeRegions.set(node.id, region);
 				const localPos = fibonacciSphere(idx, count, radius, THREE);
 				const pos = new THREE.Vector3().copy(center).add(localPos);
@@ -550,20 +556,20 @@ export class SceneController {
 			group.scale.set(scale, scale, scale);
 			this.scene.add(group); this.brainMeshGroup = group;
 			const actualCentroids: Record<string, THREE.Vector3> = {};
-			for (const child of (group as any).children) {
-				if (!child.isMesh) continue; const posAttr = child.geometry.attributes.position; if (!posAttr) continue;
+			for (const child of group.children) {
+				if (!(child instanceof THREE.Mesh)) continue; const posAttr = child.geometry.attributes.position; if (!posAttr) continue;
 				const vc = new THREE.Vector3(); for (let i = 0; i < posAttr.count; i++) { vc.x += posAttr.getX(i); vc.y += posAttr.getY(i); vc.z += posAttr.getZ(i); } vc.divideScalar(posAttr.count); vc.multiplyScalar(scale); actualCentroids[child.name] = vc;
 			}
 			const updatedPositions = new Map<string, THREE.Vector3>();
 			for (const obj of this.nodeObjects) {
-				const nodeId = (obj as any).userData.nodeId; if (!nodeId) continue;
+				const nodeId = obj.userData.nodeId as string | undefined; if (!nodeId) continue;
 				const region = this._brainNodeRegions.get(nodeId); if (!region) continue;
 				const actual = actualCentroids[region]; const hardcoded = this._brainRegionCentroids[region]; if (!actual || !hardcoded) continue;
 				let newPos: THREE.Vector3 | undefined;
-				if ((obj as any).isMesh) {
+				if (obj instanceof THREE.Mesh) {
 					const offset = obj.position.clone().sub(hardcoded); if (offset.length() > 80) offset.setLength(80); newPos = actual.clone().add(offset); obj.position.copy(newPos);
-				} else if ((obj as any).isSprite) {
-					const meshPos = updatedPositions.get(nodeId) || this.nodePositions.get(nodeId); if (meshPos) { const size = getNodeSize((obj as any).userData.nodeData); newPos = meshPos.clone(); newPos.y += size + 5; obj.position.copy(newPos); } continue;
+				} else if (obj instanceof THREE.Sprite) {
+					const meshPos = updatedPositions.get(nodeId) || this.nodePositions.get(nodeId); if (meshPos) { const size = getNodeSize(obj.userData.nodeData); newPos = meshPos.clone(); newPos.y += size + 5; obj.position.copy(newPos); } continue;
 				} else continue;
 				if (newPos) updatedPositions.set(nodeId, newPos);
 			}
@@ -583,8 +589,8 @@ export class SceneController {
 				}
 			}
 			for (const obj of this.nodeObjects) {
-				const nodeId = (obj as any).userData.nodeId; if (!nodeId) continue; const pos = this.nodePositions.get(nodeId); if (!pos) continue;
-				if ((obj as any).isMesh) obj.position.copy(pos); else if ((obj as any).isSprite) { const size = getNodeSize((obj as any).userData.nodeData); obj.position.set(pos.x, pos.y + size + 5, pos.z); }
+				const nodeId = obj.userData.nodeId as string | undefined; if (!nodeId) continue; const pos = this.nodePositions.get(nodeId); if (!pos) continue;
+				if (obj instanceof THREE.Mesh) obj.position.copy(pos); else if (obj instanceof THREE.Sprite) { const size = getNodeSize(obj.userData.nodeData); obj.position.set(pos.x, pos.y + size + 5, pos.z); }
 			}
 			for (const [region, label] of Object.entries(this._brainRegionLabels)) { const actual = actualCentroids[region]; if (actual) label.position.set(actual.x, actual.y + 50, actual.z); }
 			this.syncEdges();
@@ -593,42 +599,42 @@ export class SceneController {
 		this.shellRadii = {};
 	}
 
-	createMeshes(data: any[]) {
+	createMeshes(data: Node[]) {
 		for (const n of data) {
 			const pos = this.nodePositions.get(n.id); if (!pos) continue;
 			const size = getNodeSize(n);
-			const customType = n.metadata?.customType;
+			const customType = typeof n.metadata?.customType === 'string' ? n.metadata.customType : undefined;
 			let color: number, shape: string;
-			if (customType && (CUSTOM_TYPE_COLORS as any)[customType]) { color = (CUSTOM_TYPE_COLORS as any)[customType]; shape = (CUSTOM_TYPE_SHAPES as any)[customType] ?? 'sphere'; }
-			else if (n.type && (TYPE_COLORS as any)[n.type]) { color = (TYPE_COLORS as any)[n.type]; shape = (TYPE_SHAPES as any)[n.type] ?? 'sphere'; }
-			else { color = (LEVEL_COLORS as any)[n.level] ?? 0x888888; shape = (TYPE_SHAPES as any)[n.type] ?? 'sphere'; }
-			const geometry = getGeometry(THREE, shape, size);
+			if (customType && CUSTOM_TYPE_COLORS[customType]) { color = CUSTOM_TYPE_COLORS[customType]; shape = CUSTOM_TYPE_SHAPES[customType] ?? 'sphere'; }
+			else if (n.type && TYPE_COLORS[n.type]) { color = TYPE_COLORS[n.type]; shape = TYPE_SHAPES[n.type] ?? 'sphere'; }
+			else { color = (n.level === undefined ? undefined : LEVEL_COLORS[n.level]) ?? 0x888888; shape = (n.type ? TYPE_SHAPES[n.type] : undefined) ?? 'sphere'; }
+			const geometry = getGeometry(shape, size);
 			const material = new THREE.MeshPhongMaterial({ color, emissive: color, emissiveIntensity: 0.5, transparent: true, opacity: 0.95 });
 			const mesh = new THREE.Mesh(geometry, material);
-			mesh.position.copy(pos); (mesh as any).userData = { nodeId: n.id, nodeData: n };
+			mesh.position.copy(pos); mesh.userData = { nodeId: n.id, nodeData: n };
 			this.scene.add(mesh); this.nodeObjects.push(mesh);
-			const label = createTextSprite(THREE, n.label || n.id.slice(0, 8), color);
-			label.position.copy(pos); label.position.y += size + 5; (label as any).userData = { nodeId: n.id, nodeData: n };
+			const label = createTextSprite(n.label || n.id.slice(0, 8), color);
+			label.position.copy(pos); label.position.y += size + 5; label.userData = { nodeId: n.id, nodeData: n };
 			this.scene.add(label); this.nodeObjects.push(label);
 		}
 	}
 
-	buildEdges(links: any[]) {
+	buildEdges(links: Array<{ source: string; target: string; type?: string }>) {
 		const seen = new Set<string>();
 		for (const l of links) {
 			const k = `${l.source}-${l.target}`; if (seen.has(k)) continue; seen.add(k);
 			const sp = this.nodePositions.get(l.source), tp = this.nodePositions.get(l.target); if (!sp || !tp) continue;
 			const g = new THREE.BufferGeometry().setFromPoints([sp, tp]);
 			const m = new THREE.LineBasicMaterial({ color: l.type === 'parent' ? 0x4a9eff : 0x666666, transparent: true, opacity: l.type === 'parent' ? 0.4 : 0.2 });
-			const line = new THREE.Line(g, m); (line as any).userData = { source: l.source, target: l.target, edgeType: l.type };
+			const line = new THREE.Line(g, m); line.userData = { source: l.source, target: l.target, edgeType: l.type };
 			this.scene.add(line); this.edgeObjects.push(line);
 		}
 	}
 
 	syncEdges() {
-		this.edgeObjects.forEach((line: any) => {
+		this.edgeObjects.forEach((line) => {
 			const s = this.nodePositions.get(line.userData.source); const t = this.nodePositions.get(line.userData.target);
-			if (s && t) { const arr = line.geometry.attributes.position.array; arr[0] = s.x; arr[1] = s.y; arr[2] = s.z; arr[3] = t.x; arr[4] = t.y; arr[5] = t.z; line.geometry.attributes.position.needsUpdate = true; }
+			if (s && t) { const attr = line.geometry.attributes.position as THREE.BufferAttribute; const arr = attr.array; arr[0] = s.x; arr[1] = s.y; arr[2] = s.z; arr[3] = t.x; arr[4] = t.y; arr[5] = t.z; attr.needsUpdate = true; }
 		});
 	}
 
@@ -636,7 +642,7 @@ export class SceneController {
 		if (this._disposed) return;
 		this._rafId = requestAnimationFrame(this.animate);
 		this.updateMovement();
-		this.nodeObjects.forEach((o) => { if ((o as any).isMesh) { (o as any).rotation.y += 0.002; (o as any).rotation.x += 0.001; } });
+		this.nodeObjects.forEach((o) => { if (o instanceof THREE.Mesh) { o.rotation.y += 0.002; o.rotation.x += 0.001; } });
 		this.renderer.render(this.scene, this.camera);
 	};
 
@@ -653,7 +659,7 @@ export class SceneController {
 		window.removeEventListener('resize', this._handleResize);
 		this.renderer.dispose();
 		if (this.brainMeshGroup) {
-			this.brainMeshGroup.traverse((o: any) => disposeObjectResources(o));
+			this.brainMeshGroup.traverse((o) => disposeObjectResources(o));
 			this.brainMeshGroup = null;
 		}
 	}

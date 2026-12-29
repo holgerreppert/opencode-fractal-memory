@@ -3,7 +3,8 @@
 	import { Logger } from '$lib/api/logger';
 	import { SceneController } from '$lib/visualize/SceneController';
 	import { hubSubgraph } from '$lib/visualize/hub-utils';
-	let { nodes = [], layout = 'hub', onSelect, onRegionSelect, statusLabel = '' } = $props<{ nodes?: any[]; layout?: string; onSelect?: (n:any)=>void; onRegionSelect?: (r:string)=>void; statusLabel?: string }>();
+	import type { Node } from '$lib/stores/nodes.svelte';
+	let { nodes = [], layout = 'hub', onSelect, onRegionSelect, statusLabel = '' } = $props<{ nodes?: Node[]; layout?: string; onSelect?: (n: Node)=>void; onRegionSelect?: (r:string)=>void; statusLabel?: string }>();
 	let isFullscreen = $state(false);
 	let canvasEl: HTMLCanvasElement | undefined = $state(undefined);
 	let containerEl: HTMLDivElement | undefined = $state(undefined);

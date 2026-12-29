@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api/accessapi';
+	import type { SettingsConfig } from '$lib/api/accessapi';
 	import { Accordion } from '@skeletonlabs/skeleton-svelte';
 	import TelemetryChart from '$lib/components/TelemetryChart.svelte';
 
-	let config: any = $state({
+	let config = $state<SettingsConfig>({
 		adaptivePressure: {}, autoRetrieve: { excludeTypes: [] }, autoInjection: {}, autoLessons: {}, autoCapture: {}, autoDistill: {},
 		ollama: {}, llmCompression: {}, embeddings: { chunking: {} }, commandCompression: {},
 		graph: {}, ranking: { featureWeights: {}, gate: {}, rerank: {}, recency: {} },

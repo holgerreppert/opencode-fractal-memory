@@ -5,7 +5,10 @@
 	let svg: string | null = $state(null); let loading = $state(false);
 	let scale = $state(1); let offset = $state({ x: 0, y: 0 });
 	let dragging = $state(false); let start = $state({ x: 0, y: 0, ox: 0, oy: 0 });
-	let vizInstance: any = null;
+	/** viz.js (window.Viz) — minimal surface used by render() */
+	type VizInstance = { renderSVGElement: (src: string) => SVGElement };
+	type VizStatic = { instance: () => Promise<VizInstance> };
+	let vizInstance: VizInstance | null = null;
 	$effect(() => { if (open && dotContent) { scale = 1; offset = { x: 0, y: 0 }; render(); } });
 	function onPointerDown(e: PointerEvent){ dragging=true; start={x:e.clientX, y:e.clientY, ox: offset.x, oy: offset.y}; (e.currentTarget as Element).setPointerCapture(e.pointerId); }
 	function onPointerMove(e: PointerEvent){ if(!dragging) return; offset={ x: start.ox + (e.clientX-start.x), y: start.oy + (e.clientY-start.y)}; }
@@ -25,18 +28,37 @@
 		return out;
 	}
 
+	/**
+	 * Sanitize viz.js output before the template's `{@html}` injection (XSS guard):
+	 * drop `<script>`/`<foreignObject>`, strip `on*` handlers and `javascript:` urls.
+	 * If the markup isn't parseable SVG, return it fully escaped so it renders as text.
+	 */
+	function sanitizeSvg(markup: string): string {
+		const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+		if (doc.querySelector('parsererror') || !doc.documentElement?.tagName) {
+			return markup.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+		}
+		for (const el of doc.querySelectorAll('script, foreignObject')) el.remove();
+		for (const el of doc.querySelectorAll('*')) {
+			for (const attr of Array.from(el.attributes)) {
+				if (attr.name.startsWith('on') || /^\s*javascript:/i.test(attr.value)) el.removeAttribute(attr.name);
+			}
+		}
+		return new XMLSerializer().serializeToString(doc.documentElement);
+	}
+
 	async function render() {
 		if (!dotContent) return; loading = true; svg = null;
 		try {
 			if (!vizInstance) {
-				const Viz = (window as any).Viz;
+				const Viz = (window as Window & { Viz?: VizStatic }).Viz;
 				if (!Viz) throw new Error('viz.js not loaded');
 				vizInstance = await Viz.instance();
 			}
 			const fixed = fixDotSyntax(dotContent);
-			svg = vizInstance.renderSVGElement(fixed).outerHTML;
+			svg = sanitizeSvg(vizInstance.renderSVGElement(fixed).outerHTML);
 			Logger.success('[dot-modal] rendered');
-		} catch (e: any) { const msg = e?.message || e?.stack || JSON.stringify(e) || String(e); Logger.error('[dot-modal] failed', msg); svg = `<pre class="text-red-400">Render failed: ${msg}</pre>`; } finally { loading = false; }
+		} catch (err) { const msg = err instanceof Error ? (err.message || err.stack || String(err)) : (JSON.stringify(err) || String(err)); Logger.error('[dot-modal] failed', msg); svg = `<pre class="text-red-400">Render failed: ${msg}</pre>`; } finally { loading = false; }
 	}
 </script>
 <Modal bind:open title={title ?? '◈ Diagram'}>{#snippet children()}

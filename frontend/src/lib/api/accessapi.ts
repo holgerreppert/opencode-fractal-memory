@@ -14,26 +14,123 @@ export async function fetchJson<T>(path: string, opts: FetchOpts = {}): Promise<
 
 // Backend /api/* kept backward compatible — frontend routes are fresh (see memory plan 7123613f)
 // Add wrappers as needed; keep centralized — no direct fetch in Svelte components per fact:svelte-stack
+/** Node shape of the code-graph export (/api/graph/export). */
+export type GraphNodeData = {
+  id: string;
+  label?: string | null;
+  type?: string | null;
+  kind?: string | null;
+  file?: string | null;
+  line?: number | null;
+  community?: string | number | null;
+  name?: string | null;
+};
+/** Edge shape of the code-graph export. */
+export type GraphEdgeData = {
+  source: string;
+  target: string;
+  relation?: string | null;
+  type?: string | null;
+  confidence?: string | null;
+};
+/** Response of GET /api/graph (graph info panel). */
+export type GraphInfo = {
+  built: boolean;
+  message?: string;
+  projectName?: string;
+  stats?: { files: number; symbols: number; edges: number; communities: number };
+  godNodes?: Array<{ label: string; degree: number; file?: string; line?: number }>;
+};
+/** Response of POST /api/graph/build. */
+export type GraphBuildResult = {
+  success: boolean;
+  error?: string;
+  stats?: { files: number; symbols: number; edges: number; communities: number };
+  godNodes?: Array<{ label: string; degree: number; file?: string; line?: number }>;
+  report?: string;
+};
+/**
+ * /api/telemetry payload — TelemetryChart reads `days`/`compressions`.
+ * Both are optional: the current backend serves the context-dashboard shape
+ * (memory/compression/injections/…) and may omit them entirely, in which case
+ * the chart renders its empty state.
+ */
+export type TelemetryPayload = {
+  days?: Array<{ totalInputTokens?: number; totalOutputTokens?: number }>;
+  compressions?: Array<{ strategy?: string; savings_ratio?: number }>;
+};
+/**
+ * /api/config payload (opencode-mem.json). Sections that the settings template
+ * binds are required (the page defensively fills missing ones on load); leaf
+ * fields are optional because the backend may omit them. Sections present in
+ * the file but not bound in the UI are optional records.
+ */
+export type SettingsConfig = {
+  defaultTtlDays?: number;
+  logLevel?: string;
+  cacheSize?: number;
+  cacheTTLHours?: number;
+  maxInjectionTokens?: number;
+  coreInjectionTokens?: number;
+  autoCompressThreshold?: number;
+  highContextThreshold?: number;
+  criticalContextThreshold?: number;
+  enableMiddleTermCapture?: boolean;
+  adaptivePressure: { enabled?: boolean; warnThreshold?: number; aggressiveThreshold?: number; criticalThreshold?: number };
+  autoRetrieve: { enabled?: boolean; candidateCount?: number; maxInjectNodes?: number; maxInjectPlaybooks?: number; minQueryLength?: number; injectionCooldownMs?: number; minInjectionScore?: number; llmJudgeEnabled?: boolean; excludeTypes?: string[] };
+  autoInjection: { enabled?: boolean; injectOn?: string; maxResults?: number; maxTokens?: number };
+  autoLessons: { enabled?: boolean; minFailures?: number; useLlm?: boolean };
+  autoCapture: { enabled?: boolean; minEdits?: number; maxPerSession?: number };
+  ollama: { enabled?: boolean; model?: string; baseUrl?: string; mode?: string; strategy?: string };
+  llmCompression: { enabled?: boolean; maxSummaryTokens?: number };
+  embeddings: { chunking: { enabled?: boolean; maxSegments?: number } };
+  commandCompression: { enabled?: boolean; maxLines?: number; netWinMinTokens?: number; verbatimBelowLines?: number; benignThreshold?: number; errorThreshold?: number; fuzzyDedupEnabled?: boolean; deltaCompressionEnabled?: boolean; structuralShapeDetection?: boolean };
+  graph: { enabled?: boolean; maxFiles?: number; autoSkeletonizeMinLines?: number };
+  ranking: {
+    featureWeights: { semantic?: number; bm25?: number; quality?: number };
+    gate: { minScore?: number };
+    rerank: { mode?: string };
+    recency: { halfLifeHours?: number };
+  };
+  injectionVisibility: { enabled?: boolean };
+  contextCompression: { enabled?: boolean; maxHistoryNodesPerSession?: number; nudgePressureThreshold?: number };
+  outputTokenControl: { enabled?: boolean; mode?: string; maxSentences?: number };
+  reReadElimination: { enabled?: boolean };
+  outputOffloading: { thresholdChars?: number };
+  toolDedup: { enabled?: boolean };
+  journal: { enabled?: boolean };
+  management: { enabled?: boolean; port?: number };
+  sessionLog: { enabled?: boolean };
+  autoDiscover: { enabled?: boolean };
+  autoConsolidate: { enabled?: boolean };
+  predictiveRating: { enabled?: boolean };
+  /** present in opencode-mem.json but not bound in the settings UI */
+  autoDistill?: Record<string, unknown>;
+  errorPruning?: Record<string, unknown>;
+  smallModel?: Record<string, unknown>;
+};
+
 export const api = {
 	health: () => fetchJson<{ ok: boolean }>(`/api/system/health`),
 	scopes: () => fetchJson<Array<{ scope: string; projectName: string | null }>>(`/api/scopes`),
 	listNodes: (params: Record<string, string> = { scope: 'all', limit: '200' }) => {
 		const qs = new URLSearchParams(params).toString();
-		return fetchJson<{ nodes: unknown[] }>(`/api/nodes${qs ? `?${qs}` : ''}`);
+		return fetchJson<unknown[]>(`/api/nodes${qs ? `?${qs}` : ''}`);
 	},
 	getNode: (id: string) => fetchJson<{ node: unknown }>(`/api/nodes/${encodeURIComponent(id)}`),
 	search: (q: string, scope = 'project', mode: string = 'hybrid') =>
 		fetchJson<unknown[]>(`/api/search?q=${encodeURIComponent(q)}&scope=${scope}&mode=${mode}`),
-	graph: (query: string) => fetchJson<{ nodes: any[]; edges: any[] }>(`/api/graph/export`),
+	graph: (query: string) =>
+		fetchJson<{ nodes: GraphNodeData[]; edges: GraphEdgeData[]; error?: string }>(`/api/graph/export`),
 	graphInfo: (project?: string) =>
-		fetchJson<Record<string, any>>(`/api/graph${project ? `?project=${encodeURIComponent(project)}` : ''}`),
+		fetchJson<GraphInfo>(`/api/graph${project ? `?project=${encodeURIComponent(project)}` : ''}`),
 	graphRelations: (params: Record<string, string>) =>
 		fetchJson<unknown>(`/api/graph/relations?${new URLSearchParams(params).toString()}`),
 	graphBuild: (project?: string) =>
-		fetchJson<Record<string, any>>(`/api/graph/build${project ? `?project=${encodeURIComponent(project)}` : ''}`, { method: 'POST' }),
-	telemetry: () => fetchJson<{ metrics: unknown }>(`/api/telemetry`),
-	config: () => fetchJson<Record<string, any>>(`/api/config`),
-	configSave: (data: Record<string, any>) => fetchJson<{ success: boolean }>(`/api/config`, { method: 'PUT', body: JSON.stringify(data) }),
+		fetchJson<GraphBuildResult>(`/api/graph/build${project ? `?project=${encodeURIComponent(project)}` : ''}`, { method: 'POST' }),
+	telemetry: () => fetchJson<TelemetryPayload>(`/api/telemetry`),
+	config: () => fetchJson<SettingsConfig>(`/api/config`),
+	configSave: (data: SettingsConfig) => fetchJson<{ success: boolean }>(`/api/config`, { method: 'PUT', body: JSON.stringify(data) }),
 	dreamRsi: () => fetchJson<{
 		activeStrategy: { strategyId: string; score: number; scoreHistory: number[]; queriesReplayed: number; sessionsReplayed: number; updatedAt: number } | null;
 		history: {

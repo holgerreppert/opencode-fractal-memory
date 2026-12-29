@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Logger } from '$lib/api/logger';
-	let { open = $bindable(false), title, children, onClose, width = 900, height = 700 } = $props<{ open: boolean; title?: string; children?: any; onClose?: ()=>void; width?: number; height?: number }>();
+	import type { Snippet } from 'svelte';
+	let { open = $bindable(false), title, children, onClose, width = 900, height = 700 } = $props<{ open: boolean; title?: string; children?: Snippet; onClose?: ()=>void; width?: number; height?: number }>();
 	let w = $state<number | undefined>(undefined); let h = $state<number | undefined>(undefined); let isFull = $state(false);
 	let dragging = $state(false); let startX = 0; let startY = 0; let startW = 0; let startH = 0;
 	function close(){ open=false; onClose?.(); Logger.debug('[modal] close', title); }

@@ -59,7 +59,7 @@ export class Logger {
 		return args.map((a) => {
 			try {
 				// handle Svelte 5 $state proxies if available
-				const snap = (globalThis as any).$state?.snapshot?.(a);
+				const snap = (globalThis as { $state?: { snapshot?: (v: unknown) => unknown } }).$state?.snapshot?.(a);
 				if (snap !== undefined) return snap;
 				if (a && typeof a === 'object') return JSON.parse(JSON.stringify(a));
 				return a;
@@ -97,7 +97,7 @@ export class Logger {
 		if (!this.shouldLog(LogLevel.DEBUG)) return;
 		const ts = this._config.timestampFormatter();
 		console.groupCollapsed(`%c[🔍 Inspect] ${label} — ${ts}`, `color:${this._config.colors.inspect};font-weight:bold`);
-		console.dir(this.sanitize([value])[0], { depth: null } as any);
+		console.dir(this.sanitize([value])[0], { depth: null });
 		console.groupEnd();
 	}
 }
