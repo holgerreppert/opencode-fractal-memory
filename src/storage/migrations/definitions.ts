@@ -801,4 +801,44 @@ export const MIGRATIONS: Migration[] = [
       } catch { /* table may not exist yet */ }
     },
   },
+  {
+    version: 42,
+    name: "add-node-edges",
+    up: (db) => {
+      // n:m node relationships (plan: task:n-m-node-links-implementation-2026-12-29,
+      // skill:sqlite-migration-safety). Replaces parent_ids JSON as the source of
+      // truth for graph queries; parent_ids stays as the read cache (Phase 6.3
+      // switches readers later). rowid style = repo convention (temporal_edges).
+      // EVERY statement is idempotent — runMigrations re-runs all migrations.
+      db.run(`
+        CREATE TABLE IF NOT EXISTS node_edges (
+          from_id TEXT NOT NULL,   -- child
+          to_id   TEXT NOT NULL,   -- parent when kind='parent'
+          kind    TEXT NOT NULL DEFAULT 'parent',  -- parent|relates|supersedes|derives|references
+          weight  REAL NOT NULL DEFAULT 1.0,
+          metadata TEXT,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
+          PRIMARY KEY (from_id, to_id, kind),
+          CHECK (from_id <> to_id)
+        )
+      `);
+      db.run("CREATE INDEX IF NOT EXISTS idx_edges_to ON node_edges(to_id, from_id, kind)");
+      db.run("CREATE INDEX IF NOT EXISTS idx_edges_kind ON node_edges(kind)");
+
+      // Backfill from the parent_ids cache — idempotent (INSERT OR IGNORE dedupes
+      // via PK). json_valid guard FIRST: json_each THROWS on malformed JSON and
+      // would abort the whole migration. Entries resolve as id OR label
+      // (sqlite.ts resolveNodeKey). Dangling/self refs are skipped by the WHERE.
+      db.run(`
+        INSERT OR IGNORE INTO node_edges (from_id, to_id, kind)
+        SELECT n.id, COALESCE(t.id, l.id), 'parent'
+        FROM (SELECT id, parent_ids FROM memory_nodes
+              WHERE parent_ids IS NOT NULL AND json_valid(parent_ids)) n,
+             json_each(n.parent_ids) p
+        LEFT JOIN memory_nodes t ON t.id = p.value
+        LEFT JOIN memory_nodes l ON l.label = p.value
+        WHERE COALESCE(t.id, l.id) IS NOT NULL AND COALESCE(t.id, l.id) <> n.id
+      `);
+    },
+  },
 ];
