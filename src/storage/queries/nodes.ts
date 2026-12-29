@@ -12,6 +12,7 @@ import {
 } from "./type-metadata";
 import { tokenize } from "../utils";
 import { updateBM25Index } from "./search-helpers";
+import { addEdge, wouldCreateParentCycle, resolveEdgeTarget } from "./node-edges";
 
 const CreateNodeSchema = z.object({
   scope: z.enum(["global", "project"]),
@@ -304,6 +305,22 @@ export async function queryCreateNode(
   if (node.label) {
     await updateLinksForNewNode(node.scope, node.label, id);
   }
+
+  // Dual-write node_edges (v42): parent_ids cache stays authoritative for reads,
+  // edges become the graph source of truth (Phase 6.3 switches readers later).
+  // Unresolved labels → skip edge, leave parent_ids JSON untouched (cache behavior unchanged).
+  if (node.parentIds && node.parentIds.length > 0) {
+    const resolved = node.parentIds
+      .map((p) => resolveEdgeTarget(db, p))
+      .filter((x): x is string => x !== null && x !== id);
+    if (resolved.length > 0) {
+      if (wouldCreateParentCycle(db, id, resolved)) {
+        throw new Error(`cycle rejected: parents of new node ${id} already reach it`);
+      }
+      for (const parentId of resolved) addEdge(db, id, parentId, "parent");
+    }
+  }
+
   updateBM25Index(db, id, node.content, node.label, node.scope, autoSummary ?? null, autoKeywords ?? null);
 
   // HNSW add is outside transaction (in-memory) — one point per segment

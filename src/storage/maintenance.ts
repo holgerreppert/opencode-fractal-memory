@@ -164,7 +164,7 @@ export async function rebuildHNSWIndex(
  * 2026-12-20); this sweeps any residue they left behind. Read-only w.r.t.
  * memory_nodes — only orphaned index rows are removed.
  */
-export function purgeOrphanIndexRows(db: Database): { bm25Index: number; bm25DocStats: number; memoryLinks: number; temporalEdges: number } {
+export function purgeOrphanIndexRows(db: Database): { bm25Index: number; bm25DocStats: number; memoryLinks: number; temporalEdges: number; nodeEdges: number } {
   const count = (sql: string): number => Number(db.run(sql).changes);
   return {
     bm25Index: count("DELETE FROM bm25_index WHERE node_id NOT IN (SELECT id FROM memory_nodes)"),
@@ -172,6 +172,9 @@ export function purgeOrphanIndexRows(db: Database): { bm25Index: number; bm25Doc
     memoryLinks: count("DELETE FROM memory_links WHERE source_id NOT IN (SELECT id FROM memory_nodes)"),
     temporalEdges: count(
       "DELETE FROM temporal_edges WHERE source_node_id NOT IN (SELECT id FROM memory_nodes) OR target_node_id NOT IN (SELECT id FROM memory_nodes)",
+    ),
+    nodeEdges: count(
+      "DELETE FROM node_edges WHERE from_id NOT IN (SELECT id FROM memory_nodes) OR to_id NOT IN (SELECT id FROM memory_nodes)",
     ),
   };
 }

@@ -13,6 +13,7 @@ import type { SearchResult, SearchFilter, BM25SearchOptions, TextSearchOptions }
 import { queryListNodes, queryListProjectNames, queryGetNodeByLabel, queryGetNodeByLabelFull, queryGetNodeByPrefix, queryGetNodesByIds, queryGetNodesByLabels, queryCreateNode, queryUpdateNode, queryDeleteNode } from "./queries/nodes";
 import { querySearchText, querySearchBM25 } from "./queries/node-search";
 import { queryStoreLinks, queryUpdateLinksForNewNode, queryGetLinks, queryDeleteLinks } from "./queries/links";
+import { replaceParentEdges, deleteEdgesForNode } from "./queries/node-edges";
 import { queryCreateTemporalEdge, queryGetTemporalEdges, queryExpandWithTemporalEdges, queryDeleteTemporalEdgesForNode } from "./queries/temporal-edges";
 import { updateBM25Index, removeBM25Index } from "./queries/search-helpers";
 import { CompressionHelper, COMPRESSION_LEVELS } from "./summarization";
@@ -180,6 +181,17 @@ class SqliteMemoryStore implements MemoryStore {
     const { db, scope } = await resolveNodeFn((s) => this.getDb(s), this.idScopeCache, id);
 
     await withRetryableTransaction(db, async () => {
+      // Dual-write node_edges (v42): diff parent_ids BEFORE applying SETs —
+      // queryUpdateNode only emits SET clauses and knows nothing about edges.
+      if (updates.parentIds !== undefined) {
+        const oldRow = db.query("SELECT parent_ids FROM memory_nodes WHERE id = ?").get(id) as { parent_ids: string | null } | null;
+        const newIds = updates.parentIds ?? [];
+        const oldIds: string[] = oldRow?.parent_ids ? (JSON.parse(oldRow.parent_ids) as string[]) : [];
+        if (JSON.stringify([...oldIds].sort()) !== JSON.stringify([...newIds].sort())) {
+          replaceParentEdges(db, id, newIds);
+        }
+      }
+
       await queryUpdateNode(db, id, updates);
 
       if (updates.content !== undefined || updates.summary !== undefined || (updates as unknown as Record<string, unknown>).keywords !== undefined) {
@@ -197,6 +209,7 @@ class SqliteMemoryStore implements MemoryStore {
       await queryDeleteNode(db, id);
       queryDeleteLinks(db, id);
       queryDeleteTemporalEdgesForNode(db, id);
+      deleteEdgesForNode(db, id);
       removeBM25Index(db, id);
     });
 

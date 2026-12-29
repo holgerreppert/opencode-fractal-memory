@@ -256,7 +256,7 @@ describe("purgeOrphanIndexRows", () => {
 
     const res = purgeOrphanIndexRows(db);
 
-    expect(res).toEqual({ bm25Index: 2, bm25DocStats: 1, memoryLinks: 1, temporalEdges: 1 });
+    expect(res).toEqual({ bm25Index: 2, bm25DocStats: 1, memoryLinks: 1, temporalEdges: 1, nodeEdges: 0 });
     expect((db.query("SELECT COUNT(*) AS c FROM bm25_index").get() as { c: number }).c).toBe(1);
     expect((db.query("SELECT COUNT(*) AS c FROM bm25_doc_stats").get() as { c: number }).c).toBe(1);
     expect((db.query("SELECT COUNT(*) AS c FROM memory_links").get() as { c: number }).c).toBe(1);
@@ -271,6 +271,6 @@ describe("purgeOrphanIndexRows", () => {
     const { db } = setup();
     insertNode(db, { id: "only" });
 
-    expect(purgeOrphanIndexRows(db)).toEqual({ bm25Index: 0, bm25DocStats: 0, memoryLinks: 0, temporalEdges: 0 });
+    expect(purgeOrphanIndexRows(db)).toEqual({ bm25Index: 0, bm25DocStats: 0, memoryLinks: 0, temporalEdges: 0, nodeEdges: 0 });
   });
 });

@@ -81,6 +81,22 @@ export async function migrateFromProjectDb(
       }
     }
 
+    // v42 gap fix (step 1.2b): adopted rows carried parent_ids but no edges —
+    // the migration backfill already ran at init, before this copy. Same
+    // idempotent statement as definitions.ts v42; safe to re-run any time.
+    if (hasTable(unifiedDb, "node_edges")) {
+      unifiedDb.run(`
+        INSERT OR IGNORE INTO node_edges (from_id, to_id, kind)
+        SELECT n.id, COALESCE(t.id, l.id), 'parent'
+        FROM (SELECT id, parent_ids FROM memory_nodes
+              WHERE parent_ids IS NOT NULL AND json_valid(parent_ids)) n,
+             json_each(n.parent_ids) p
+        LEFT JOIN memory_nodes t ON t.id = p.value
+        LEFT JOIN memory_nodes l ON l.label = p.value
+        WHERE COALESCE(t.id, l.id) IS NOT NULL AND COALESCE(t.id, l.id) <> n.id
+      `);
+    }
+
     memLog("info", "storage", "Project DB migration complete", { migrated });
     return migrated;
   } finally {

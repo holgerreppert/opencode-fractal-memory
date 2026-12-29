@@ -7,6 +7,7 @@ import { getHNSWIndex } from "../infrastructure/vector/hnsw-index";
 import { removeBM25Index } from "./queries/search-helpers";
 import { queryDeleteLinks } from "./queries/links";
 import { queryDeleteTemporalEdgesForNode } from "./queries/temporal-edges";
+import { deleteEdgesForNode } from "./queries/node-edges";
 
 /**
  * Bulk-delete rows referencing node ids — the per-id `deleteNode` path does
@@ -18,6 +19,7 @@ function purgeDependentRows(db: Database, ids: string[]): void {
   for (const id of ids) {
     queryDeleteLinks(db, id);
     queryDeleteTemporalEdgesForNode(db, id);
+    deleteEdgesForNode(db, id);
     removeBM25Index(db, id);
   }
 }
