@@ -284,4 +284,68 @@ describe("migrations", () => {
     const defaultRow = db.query("SELECT * FROM memory_nodes WHERE id = ?").get("default-conf-123") as { confidence: number };
     expect(defaultRow.confidence).toBe(0.5);
   });
+
+  test("v42: node_edges table + indexes exist, user_version = 42", () => {
+    const db = new Database(":memory:");
+    runMigrations(db);
+
+    expect(getDbVersion(db)).toBe(42);
+    const tables = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='node_edges'").all() as Array<{ name: string }>;
+    expect(tables.length).toBe(1);
+    const indexes = db.query("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='node_edges'").all() as Array<{ name: string }>;
+    const names = indexes.map(i => i.name);
+    expect(names).toContain("idx_edges_to");
+    expect(names).toContain("idx_edges_kind");
+  });
+
+  test("v42 backfill round-trip: ID entry + LABEL entry resolve, dangling + self skipped", () => {
+    const db = new Database(":memory:");
+    runMigrations(db);
+
+    const now = Date.now();
+    const insert = (id: string, label: string, parentIds: string | null) =>
+      db.run(
+        "INSERT INTO memory_nodes (id, scope, label, content, summary, level, parent_ids, embedding, created_at, updated_at, importance, access_count, last_accessed, type, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [id, "project", label, "c", null, 0, parentIds, null, now, now, 0.5, 0, null, "note", null],
+      );
+
+    insert("parent-1", "parent-a", null);
+    insert("parent-2", "parent-b", null);
+    insert("child-by-id", "child1", JSON.stringify(["parent-1"]));       // id entry
+    insert("child-by-label", "child2", JSON.stringify(["parent-b"]));    // label entry
+    insert("child-dangling", "child3", JSON.stringify(["ghost-id"]));    // dangling → skipped
+    insert("child-bad-json", "child4", "{not json");                     // malformed → guard skips
+    insert("child-self", "child5", JSON.stringify(["child5"]));          // self → skipped
+
+    runMigrations(db); // backfill runs in v42's up
+
+    const edges = db.query("SELECT from_id, to_id, kind FROM node_edges ORDER BY from_id").all() as Array<{ from_id: string; to_id: string; kind: string }>;
+    expect(edges).toEqual([
+      { from_id: "child-by-id", to_id: "parent-1", kind: "parent" },
+      { from_id: "child-by-label", to_id: "parent-2", kind: "parent" },
+    ]);
+  });
+
+  test("v42 backfill is idempotent (run twice = same edge count)", () => {
+    const db = new Database(":memory:");
+    runMigrations(db);
+
+    const now = Date.now();
+    db.run(
+      "INSERT INTO memory_nodes (id, scope, label, content, summary, level, parent_ids, embedding, created_at, updated_at, importance, access_count, last_accessed, type, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ["p", "project", "p", "c", null, 0, null, null, now, now, 0.5, 0, null, "note", null],
+    );
+    db.run(
+      "INSERT INTO memory_nodes (id, scope, label, content, summary, level, parent_ids, embedding, created_at, updated_at, importance, access_count, last_accessed, type, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ["c", "project", "c", "c", null, 0, JSON.stringify(["p", "p", "ghost"]), null, now, now, 0.5, 0, null, "note", null],
+    );
+
+    runMigrations(db); // run1
+    const count1 = (db.query("SELECT COUNT(*) AS c FROM node_edges").get() as { c: number }).c;
+    runMigrations(db); // run2
+    const count2 = (db.query("SELECT COUNT(*) AS c FROM node_edges").get() as { c: number }).c;
+
+    expect(count1).toBe(1); // dup 'p' deduped via PK, 'ghost' skipped
+    expect(count2).toBe(count1);
+  });
 });
