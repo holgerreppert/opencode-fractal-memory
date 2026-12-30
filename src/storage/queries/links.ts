@@ -12,7 +12,10 @@ export async function queryStoreLinks(
   const links = extractLinks(content);
   
   db.run("DELETE FROM memory_links WHERE source_id = ?", [sourceId]);
-  
+  // R4 dual-write: kind='references' edges are content-derived exactly like the
+  // table rows — replace them in lockstep (a removed link must not leave an edge).
+  db.run("DELETE FROM node_edges WHERE from_id = ? AND kind = 'references'", [sourceId]);
+
   for (const label of links) {
     let targetId: string | null = null;
     try {
@@ -29,6 +32,11 @@ export async function queryStoreLinks(
       "INSERT OR REPLACE INTO memory_links (source_id, target_label, target_id) VALUES (?, ?, ?)",
       [sourceId, label, targetId]
     );
+    // Resolved now → edge now; pending rows get their edge from
+    // queryUpdateLinksForNewNode when the labeled target is created (R1).
+    if (targetId && targetId !== sourceId) {
+      addEdge(db, sourceId, targetId, "references");
+    }
   }
 }
 

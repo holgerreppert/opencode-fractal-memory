@@ -3,6 +3,7 @@ import type { MemoryScope } from "./types";
 import { getHNSWIndex } from "../infrastructure/vector/hnsw-index";
 import { extractLinks, embeddingToBlob, blobToEmbedding, withRetry } from "./utils";
 import { updateBM25Index } from "./queries/search-helpers";
+import { addEdge } from "./queries/node-edges";
 import { memLog } from "../logging";
 
 export async function backfillLinks(
@@ -16,6 +17,8 @@ export async function backfillLinks(
 
     await withRetry(() => {
       db.run("DELETE FROM memory_links WHERE source_id = ?", [node.id]);
+      // R4 dual-write: content-derived references edges replace in lockstep
+      db.run("DELETE FROM node_edges WHERE from_id = ? AND kind = 'references'", [node.id]);
     });
 
     for (const label of links) {
@@ -30,6 +33,9 @@ export async function backfillLinks(
           "INSERT OR REPLACE INTO memory_links (source_id, target_label, target_id) VALUES (?, ?, ?)",
           [node.id, label, targetId]
         );
+        if (targetId && targetId !== node.id) {
+          addEdge(db, node.id, targetId, "references");
+        }
       });
     }
   }

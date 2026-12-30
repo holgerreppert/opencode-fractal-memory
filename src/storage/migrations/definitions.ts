@@ -841,4 +841,28 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 43,
+    name: "backfill-references-edges",
+    up: (db) => {
+      // memory_links → kind='references' backfill (plan: task:nm-readers-followup-2026-12-30,
+      // skill:sqlite-migration-safety). memory_links is NOT dropped — dual-write
+      // continues until a verified follow-up drop (v44) after live drift audits
+      // stay 0. runMigrations re-runs ALL migrations every open → idempotent:
+      // INSERT OR IGNORE dedupes via the (from_id, to_id, kind) PK (the v42
+      // backfill precedent; self-edges are excluded by WHERE so the CHECK cannot
+      // fire). Resolved links only: target_id IS NULL = pending label (no edge
+      // possible until the label exists — R1's resolver writes it then); EXISTS
+      // guards skip dangling endpoints so the post-migration audit stays clean.
+      db.run(`
+        INSERT OR IGNORE INTO node_edges (from_id, to_id, kind)
+        SELECT l.source_id, l.target_id, 'references'
+        FROM memory_links l
+        WHERE l.target_id IS NOT NULL
+          AND l.source_id <> l.target_id
+          AND EXISTS (SELECT 1 FROM memory_nodes n WHERE n.id = l.source_id)
+          AND EXISTS (SELECT 1 FROM memory_nodes n WHERE n.id = l.target_id)
+      `);
+    },
+  },
 ];

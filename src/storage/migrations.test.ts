@@ -285,11 +285,11 @@ describe("migrations", () => {
     expect(defaultRow.confidence).toBe(0.5);
   });
 
-  test("v42: node_edges table + indexes exist, user_version = 42", () => {
+  test("v42 schema: node_edges table + indexes exist (user_version = current)", () => {
     const db = new Database(":memory:");
     runMigrations(db);
 
-    expect(getDbVersion(db)).toBe(42);
+    expect(getDbVersion(db)).toBe(43);
     const tables = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='node_edges'").all() as Array<{ name: string }>;
     expect(tables.length).toBe(1);
     const indexes = db.query("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='node_edges'").all() as Array<{ name: string }>;
@@ -346,6 +346,57 @@ describe("migrations", () => {
     const count2 = (db.query("SELECT COUNT(*) AS c FROM node_edges").get() as { c: number }).c;
 
     expect(count1).toBe(1); // dup 'p' deduped via PK, 'ghost' skipped
+    expect(count2).toBe(count1);
+  });
+
+  test("v43 backfill round-trip: resolved link → references edge; pending/dangling/self skipped", () => {
+    const db = new Database(":memory:");
+    runMigrations(db);
+
+    const now = Date.now();
+    const insert = (id: string, label: string) =>
+      db.run(
+        "INSERT INTO memory_nodes (id, scope, label, content, summary, level, parent_ids, embedding, created_at, updated_at, importance, access_count, last_accessed, type, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [id, "project", label, "c", null, 0, null, null, now, now, 0.5, 0, null, "note", null],
+      );
+    insert("src-1", "v43-src1");
+    insert("src-2", "v43-src2");
+    insert("tgt", "v43-tgt");
+
+    const link = (source: string, targetLabel: string, targetId: string | null) =>
+      db.run("INSERT INTO memory_links (source_id, target_label, target_id) VALUES (?, ?, ?)", [source, targetLabel, targetId]);
+    link("src-1", "v43-tgt", "tgt");       // resolved → edge
+    link("src-1", "v43-pending", null);    // pending label → no edge possible
+    link("ghost-src", "v43-tgt", "tgt");   // dangling source → skipped (audit stays clean)
+    link("src-2", "v43-self", "src-2");    // self → CHECK excluded by WHERE
+
+    runMigrations(db); // v43 up runs
+
+    const edges = db.query("SELECT from_id, to_id, kind FROM node_edges WHERE kind = 'references'").all() as Array<{ from_id: string; to_id: string; kind: string }>;
+    expect(edges).toEqual([{ from_id: "src-1", to_id: "tgt", kind: "references" }]);
+  });
+
+  test("v43 backfill is idempotent (run twice = same references count)", () => {
+    const db = new Database(":memory:");
+    runMigrations(db);
+
+    const now = Date.now();
+    db.run(
+      "INSERT INTO memory_nodes (id, scope, label, content, summary, level, parent_ids, embedding, created_at, updated_at, importance, access_count, last_accessed, type, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ["s", "project", "s", "c", null, 0, null, null, now, now, 0.5, 0, null, "note", null],
+    );
+    db.run(
+      "INSERT INTO memory_nodes (id, scope, label, content, summary, level, parent_ids, embedding, created_at, updated_at, importance, access_count, last_accessed, type, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ["t", "project", "t", "c", null, 0, null, null, now, now, 0.5, 0, null, "note", null],
+    );
+    db.run("INSERT INTO memory_links (source_id, target_label, target_id) VALUES (?, ?, ?)", ["s", "t", "t"]);
+
+    runMigrations(db); // run1
+    const count1 = (db.query("SELECT COUNT(*) AS c FROM node_edges WHERE kind = 'references'").get() as { c: number }).c;
+    runMigrations(db); // run2
+    const count2 = (db.query("SELECT COUNT(*) AS c FROM node_edges WHERE kind = 'references'").get() as { c: number }).c;
+
+    expect(count1).toBe(1);
     expect(count2).toBe(count1);
   });
 });

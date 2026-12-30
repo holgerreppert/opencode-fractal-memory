@@ -253,4 +253,21 @@ describe("edge-backed readers (R2)", () => {
       expect(map.get(id)).toEqual(n?.parentIds ?? null);
     }
   });
+
+  test("content link to an EXISTING label → references edge immediately; content update replaces it (R4)", async () => {
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+    await store.ensureSeed();
+
+    const tgt = await store.createNode({ scope: "project", label: "r4-target", content: "t", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const src = await store.createNode({ scope: "project", label: "r4-src", content: "link to [[r4-target]] here", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+
+    let refs = await edgesByKind(globalDbPath, "references");
+    expect(refs).toContainEqual({ from_id: src.id, to_id: tgt.id });
+
+    // content update without the link → storeLinks replaces rows AND edges in lockstep
+    await store.updateNode(src.id, { content: "no more links" });
+    refs = await edgesByKind(globalDbPath, "references");
+    expect(refs.filter((e) => e.from_id === src.id).length).toBe(0);
+  });
 });
