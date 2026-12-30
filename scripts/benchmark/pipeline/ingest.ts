@@ -46,6 +46,7 @@ export async function ingestConversation(conv: Conversation, compress = false): 
     // Session summary node with date context
     const summaryContent = `Date: ${sessionDateTime ?? "unknown"}. Session ${sessionKey} conversation with ${turns.length} turns. ${conv.conversation.speaker_a} and ${conv.conversation.speaker_b} are talking.`;
     const summaryNode = await store.createNode({
+      source: "auto_extract",
       scope: "project",
       label: `${conv.sample_id}-${sessionKey}-summary`,
       content: summaryContent,
@@ -69,6 +70,7 @@ export async function ingestConversation(conv: Conversation, compress = false): 
       const label = `${conv.sample_id}-${turn.dia_id}`;
       const content = `${turn.speaker}: ${turn.text}`;
       const node = await store.createNode({
+        source: "auto_extract",
         scope: "project",
         label,
         content,

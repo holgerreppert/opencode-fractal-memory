@@ -79,7 +79,14 @@ export type CreateNodeInput = {
   sticky?: boolean | undefined;
   ttlDays?: number | null | undefined;
   tags?: string[] | null | undefined;
-  source?: string | null | undefined;
+  /**
+   * Provenance — REQUIRED (AGENTS.md: "source set on ALL node creation").
+   * Enforced at compile time; queryCreateNode additionally throws when the
+   * value is missing (see plan:enforce-node-creation-invariants). Typical
+   * values: manual | tool_result | auto_extract | web_search | reflection |
+   * llm_compress (tests: "test").
+   */
+  source: string;
   confidence?: number | undefined;
   verificationCount?: number | undefined;
   usefulnessScore?: number | undefined;

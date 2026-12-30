@@ -29,6 +29,7 @@ describe("node_edges dual-write consistency (v42)", () => {
     await store.ensureSeed();
 
     const parent = await store.createNode({
+      source: "test",
       scope: "project",
       label: "dualwrite:parent",
       content: "parent content",
@@ -41,6 +42,7 @@ describe("node_edges dual-write consistency (v42)", () => {
       metadata: null,
     });
     const childByLabel = await store.createNode({
+      source: "test",
       scope: "project",
       label: "dualwrite:child-label",
       content: "child by label",
@@ -53,6 +55,7 @@ describe("node_edges dual-write consistency (v42)", () => {
       metadata: null,
     });
     const childById = await store.createNode({
+      source: "test",
       scope: "project",
       label: "dualwrite:child-id",
       content: "child by id",
@@ -71,6 +74,7 @@ describe("node_edges dual-write consistency (v42)", () => {
 
     // Unresolved label → no edge, but parent_ids cache untouched (cache semantics)
     const ghost = await store.createNode({
+      source: "test",
       scope: "project",
       label: "dualwrite:ghost-child",
       content: "has unresolved parent",
@@ -93,9 +97,9 @@ describe("node_edges dual-write consistency (v42)", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    const p1 = await store.createNode({ scope: "project", label: "dw:p1", content: "p1", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
-    const p2 = await store.createNode({ scope: "project", label: "dw:p2", content: "p2", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
-    const child = await store.createNode({ scope: "project", label: "dw:child", content: "child", summary: null, level: 0, parentIds: [p1.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const p1 = await store.createNode({ source: "test", scope: "project", label: "dw:p1", content: "p1", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const p2 = await store.createNode({ source: "test", scope: "project", label: "dw:p2", content: "p2", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const child = await store.createNode({ source: "test", scope: "project", label: "dw:child", content: "child", summary: null, level: 0, parentIds: [p1.id], embedding: null, importance: 0.5, type: "note", metadata: null });
 
     // swap p1 → p2
     await store.updateNode(child.id, { parentIds: [p2.id] });
@@ -119,8 +123,8 @@ describe("node_edges dual-write consistency (v42)", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    const parent = await store.createNode({ scope: "project", label: "dw:del-parent", content: "p", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
-    const child = await store.createNode({ scope: "project", label: "dw:del-child", content: "c", summary: null, level: 0, parentIds: [parent.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const parent = await store.createNode({ source: "test", scope: "project", label: "dw:del-parent", content: "p", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const child = await store.createNode({ source: "test", scope: "project", label: "dw:del-child", content: "c", summary: null, level: 0, parentIds: [parent.id], embedding: null, importance: 0.5, type: "note", metadata: null });
 
     await store.deleteNode(parent.id);
 
@@ -136,8 +140,8 @@ describe("node_edges dual-write consistency (v42)", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    const a = await store.createNode({ scope: "project", label: "dw:cycle-a", content: "a", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
-    const b = await store.createNode({ scope: "project", label: "dw:cycle-b", content: "b", summary: null, level: 0, parentIds: [a.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const a = await store.createNode({ source: "test", scope: "project", label: "dw:cycle-a", content: "a", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const b = await store.createNode({ source: "test", scope: "project", label: "dw:cycle-b", content: "b", summary: null, level: 0, parentIds: [a.id], embedding: null, importance: 0.5, type: "note", metadata: null });
 
     // B's parent is A → A now taking B would close the cycle
     let threw = false;
@@ -158,11 +162,11 @@ describe("forward-ref resolver (R1)", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    const child = await store.createNode({ scope: "project", label: "r1:child", content: "child", summary: null, level: 0, parentIds: ["r1:future-parent"], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const child = await store.createNode({ source: "test", scope: "project", label: "r1:child", content: "child", summary: null, level: 0, parentIds: ["r1:future-parent"], embedding: null, importance: 0.5, type: "note", metadata: null });
     // unresolved forward ref → no edge yet
     expect((await parentEdges(globalDbPath)).filter(e => e.from_id === child.id).length).toBe(0);
 
-    const parent = await store.createNode({ scope: "project", label: "r1:future-parent", content: "now exists", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const parent = await store.createNode({ source: "test", scope: "project", label: "r1:future-parent", content: "now exists", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
 
     const edges = await parentEdges(globalDbPath);
     expect(edges).toContainEqual({ from_id: child.id, to_id: parent.id });
@@ -178,8 +182,8 @@ describe("forward-ref resolver (R1)", () => {
     await store.ensureSeed();
 
     // a waits on b's label while b will take a as parent → a→b would close b→a
-    const a = await store.createNode({ scope: "project", label: "r1:cyc-a", content: "a", summary: null, level: 0, parentIds: ["r1:cyc-b"], embedding: null, importance: 0.5, type: "note", metadata: null });
-    const b = await store.createNode({ scope: "project", label: "r1:cyc-b", content: "b", summary: null, level: 0, parentIds: [a.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const a = await store.createNode({ source: "test", scope: "project", label: "r1:cyc-a", content: "a", summary: null, level: 0, parentIds: ["r1:cyc-b"], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const b = await store.createNode({ source: "test", scope: "project", label: "r1:cyc-b", content: "b", summary: null, level: 0, parentIds: [a.id], embedding: null, importance: 0.5, type: "note", metadata: null });
 
     const edges = await parentEdges(globalDbPath);
     expect(edges).toContainEqual({ from_id: b.id, to_id: a.id }); // b→a stands
@@ -195,12 +199,12 @@ describe("forward-ref resolver (R1)", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    const src = await store.createNode({ scope: "project", label: "r1:src", content: "see [[r1-future-link]] for details", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const src = await store.createNode({ source: "test", scope: "project", label: "r1:src", content: "see [[r1-future-link]] for details", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
     // link stored as pending (target_id NULL) → no references edge yet
     expect((await edgesByKind(globalDbPath, "references")).filter(e => e.from_id === src.id).length).toBe(0);
 
     // link labels are colon-free (extractLinks regex) — node label must match exactly
-    const tgt = await store.createNode({ scope: "project", label: "r1-future-link", content: "target", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const tgt = await store.createNode({ source: "test", scope: "project", label: "r1-future-link", content: "target", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
 
     const refs = await edgesByKind(globalDbPath, "references");
     expect(refs).toContainEqual({ from_id: src.id, to_id: tgt.id });
@@ -213,9 +217,9 @@ describe("edge-backed readers (R2)", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    const parent = await store.createNode({ scope: "project", label: "r2:parent", content: "p", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
-    const child = await store.createNode({ scope: "project", label: "r2:child", content: "c", summary: null, level: 0, parentIds: [parent.id], embedding: null, importance: 0.5, type: "note", metadata: null });
-    const grand = await store.createNode({ scope: "project", label: "r2:grand", content: "g", summary: null, level: 0, parentIds: [child.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const parent = await store.createNode({ source: "test", scope: "project", label: "r2:parent", content: "p", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const child = await store.createNode({ source: "test", scope: "project", label: "r2:child", content: "c", summary: null, level: 0, parentIds: [parent.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const grand = await store.createNode({ source: "test", scope: "project", label: "r2:grand", content: "g", summary: null, level: 0, parentIds: [child.id], embedding: null, importance: 0.5, type: "note", metadata: null });
 
     // depth + children stats via edge-backed getParents (store-bound callback)
     const stats = await store.getFractalStats("project");
@@ -238,9 +242,9 @@ describe("edge-backed readers (R2)", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    const p = await store.createNode({ scope: "project", label: "r3:p", content: "p", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
-    const c1 = await store.createNode({ scope: "project", label: "r3:c1", content: "c1", summary: null, level: 0, parentIds: [p.id], embedding: null, importance: 0.5, type: "note", metadata: null });
-    const c2 = await store.createNode({ scope: "project", label: "r3:c2", content: "c2", summary: null, level: 0, parentIds: [p.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const p = await store.createNode({ source: "test", scope: "project", label: "r3:p", content: "p", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const c1 = await store.createNode({ source: "test", scope: "project", label: "r3:c1", content: "c1", summary: null, level: 0, parentIds: [p.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const c2 = await store.createNode({ source: "test", scope: "project", label: "r3:c2", content: "c2", summary: null, level: 0, parentIds: [p.id], embedding: null, importance: 0.5, type: "note", metadata: null });
 
     const map = await store.getParentsMany([p.id, c1.id, c2.id], "project");
     expect(map.get(c1.id)).toEqual([p.id]);
@@ -259,8 +263,8 @@ describe("edge-backed readers (R2)", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    const tgt = await store.createNode({ scope: "project", label: "r4-target", content: "t", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
-    const src = await store.createNode({ scope: "project", label: "r4-src", content: "link to [[r4-target]] here", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const tgt = await store.createNode({ source: "test", scope: "project", label: "r4-target", content: "t", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const src = await store.createNode({ source: "test", scope: "project", label: "r4-src", content: "link to [[r4-target]] here", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
 
     let refs = await edgesByKind(globalDbPath, "references");
     expect(refs).toContainEqual({ from_id: src.id, to_id: tgt.id });
@@ -277,14 +281,14 @@ describe("edge-backed readers (R2)", () => {
     await store.ensureSeed();
 
     // resolved link → visible immediately (edge written at create)
-    const tgt = await store.createNode({ scope: "project", label: "r5-tgt", content: "t", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
-    const src = await store.createNode({ scope: "project", label: "r5-src", content: "see [[r5-tgt]]", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const tgt = await store.createNode({ source: "test", scope: "project", label: "r5-tgt", content: "t", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const src = await store.createNode({ source: "test", scope: "project", label: "r5-src", content: "see [[r5-tgt]]", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
     expect((await store.getLinkedNodes("project", src.id)).map((n) => n.id)).toContain(tgt.id);
 
     // pending label → invisible until the target exists (old target_id NULL parity), then appears
-    const src2 = await store.createNode({ scope: "project", label: "r5-src2", content: "see [[r5-later]]", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const src2 = await store.createNode({ source: "test", scope: "project", label: "r5-src2", content: "see [[r5-later]]", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
     expect((await store.getLinkedNodes("project", src2.id)).length).toBe(0);
-    const later = await store.createNode({ scope: "project", label: "r5-later", content: "l", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const later = await store.createNode({ source: "test", scope: "project", label: "r5-later", content: "l", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
     expect((await store.getLinkedNodes("project", src2.id)).map((n) => n.id)).toContain(later.id);
 
     // content update removing the link → invisible (edge replaced in lockstep)

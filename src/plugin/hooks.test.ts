@@ -62,6 +62,7 @@ describe("cleanupMiddleTermCaptures", () => {
   test("returns 0 when captures are within maxAge", async () => {
     const store = makeStore();
     await store.createNode({
+      source: "test",
       label: "middle-term:test:1",
       content: JSON.stringify({ workingCache: [] }),
       type: "note",
@@ -76,6 +77,7 @@ describe("cleanupMiddleTermCaptures", () => {
     const store = makeStore();
     const oldTimestamp = Date.now() - 31 * 24 * 60 * 60 * 1000;
     await store.createNode({
+      source: "test",
       label: "middle-term:test:old",
       content: JSON.stringify({ workingCache: [] }),
       type: "note",
@@ -89,6 +91,7 @@ describe("cleanupMiddleTermCaptures", () => {
   test("skips nodes without customType metadata", async () => {
     const store = makeStore();
     await store.createNode({
+      source: "test",
       label: "regular-node",
       content: "some content",
       type: "note",
@@ -102,6 +105,7 @@ describe("cleanupMiddleTermCaptures", () => {
     const store = makeStore();
     const oldTimestamp = Date.now() - 31 * 24 * 60 * 60 * 1000;
     await store.createNode({
+      source: "test",
       label: "other-type",
       content: "some content",
       type: "note",
@@ -116,10 +120,12 @@ describe("cleanupMiddleTermCaptures", () => {
     const store = makeStore();
     const oldTimestamp = Date.now() - 31 * 24 * 60 * 60 * 1000;
     await store.createNode({
+      source: "test",
       label: "old-capture", content: "{}", type: "note", importance: 0.8,
       metadata: { customType: "middle-term", sessionId: "old", timestamp: oldTimestamp },
     });
     await store.createNode({
+      source: "test",
       label: "recent-capture", content: "{}", type: "note", importance: 0.8,
       metadata: { customType: "middle-term", sessionId: "recent", timestamp: Date.now() },
     });

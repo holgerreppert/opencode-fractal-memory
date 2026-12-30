@@ -29,7 +29,9 @@ const CreateNodeSchema = z.object({
   category: z.string().nullable().optional(),
   supertype: z.string().nullable().optional(),
   tags: z.array(z.string()).nullable().optional(),
-  source: z.string().nullable().optional(),
+  // required + non-empty: mirrors CreateNodeInput.source (L2 enforcement —
+  // queryCreateNode also pre-guards with an AGENTS.md-pointing error)
+  source: z.string().min(1),
   metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   sticky: z.boolean().optional(),
   ttlDays: z.number().int().nullable().optional(),
@@ -208,6 +210,17 @@ export async function queryCreateNode(
   updateLinksForNewNode: (scope: MemoryScope, label: string, id: string) => Promise<void>,
   updateBM25Index: (db: Database, id: string, content: string, label: string | undefined, scope: MemoryScope, summary?: string | null, keywords?: string | null) => void
 ): Promise<MemoryNode> {
+  // L2 enforcement (plan:enforce-node-creation-invariants): provenance is
+  // mandatory — CreateNodeInput.source is required at the type level, and
+  // this guard backstops JS callers / casts that bypass the compiler.
+  // Never default silently: a missing source is a bug, not a value.
+  if (typeof node.source !== "string" || node.source.trim() === "") {
+    throw new Error(
+      `queryCreateNode: "source" is required — AGENTS.md mandates source on ALL node creation ` +
+      `(manual | tool_result | auto_extract | web_search | reflection | llm_compress; tests: "test"). ` +
+      `label=${node.label ?? "<none>"}`
+    );
+  }
   CreateNodeSchema.parse(node);
   const now = Date.now();
   const id = randomUUID();

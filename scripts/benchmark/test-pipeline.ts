@@ -90,6 +90,7 @@ async function main() {
   for (const turns of Object.values(conv.conversation)) {
     for (const turn of turns) {
       await store.createNode({
+        source: "manual",
         scope: "project",
         label: `${conv.sample_id}-${turn.dia_id}`,
         content: `${turn.speaker}: ${turn.text}`,

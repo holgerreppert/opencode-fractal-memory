@@ -27,8 +27,8 @@ describe("auto-edges", () => {
     test("extracts label:xxx patterns from content", async () => {
       const content = "Fixed bug:hnsw-rebuild-crash in session:debug-123";
       const { store } = setup();
-      const nodeA = await store.createNode({ scope: "project", content: "a", label: "bug:hnsw-rebuild-crash", level: 0, embedding: null });
-      await store.createNode({ scope: "project", content: "b", label: "session:debug-123", level: 0, embedding: null });
+      const nodeA = await store.createNode({ source: "test", scope: "project", content: "a", label: "bug:hnsw-rebuild-crash", level: 0, embedding: null });
+      await store.createNode({ source: "test", scope: "project", content: "b", label: "session:debug-123", level: 0, embedding: null });
 
       await onNodeCreated(store, "project", nodeA.id, "test", content, "test-session");
       const edges = await store.getTemporalEdges(nodeA.id, "outgoing");
@@ -40,10 +40,10 @@ describe("auto-edges", () => {
     const { store } = setup();
     setSessionId("session-1");
 
-    const node1 = await store.createNode({ scope: "project", content: "first", label: "node-1", level: 0, embedding: null });
+    const node1 = await store.createNode({ source: "test", scope: "project", content: "first", label: "node-1", level: 0, embedding: null });
     await onNodeCreated(store, "project", node1.id, "node-1", "first", "session-1");
 
-    const node2 = await store.createNode({ scope: "project", content: "second", label: "node-2", level: 0, embedding: null });
+    const node2 = await store.createNode({ source: "test", scope: "project", content: "second", label: "node-2", level: 0, embedding: null });
     await onNodeCreated(store, "project", node2.id, "node-2", "second", "session-1");
 
     const edges = await store.getTemporalEdges(node1.id, "outgoing");
@@ -56,9 +56,9 @@ describe("auto-edges", () => {
     const { store } = setup();
     setSessionId("session-2");
 
-    const target = await store.createNode({ scope: "project", content: "the bug", label: "bug:some-bug", level: 0, embedding: null });
+    const target = await store.createNode({ source: "test", scope: "project", content: "the bug", label: "bug:some-bug", level: 0, embedding: null });
 
-    const source = await store.createNode({ scope: "project", content: "fix for bug:some-bug in the code", label: "fix-node", level: 0, embedding: null });
+    const source = await store.createNode({ source: "test", scope: "project", content: "fix for bug:some-bug in the code", label: "fix-node", level: 0, embedding: null });
     await onNodeCreated(store, "project", source.id, "fix-node", "fix for bug:some-bug in the code", "session-2");
 
     const edges = await store.getTemporalEdges(source.id, "outgoing");
@@ -71,10 +71,10 @@ describe("auto-edges", () => {
     const { store } = setup();
     setSessionId(null);
 
-    const node1 = await store.createNode({ scope: "project", content: "first", label: "n1", level: 0, embedding: null });
+    const node1 = await store.createNode({ source: "test", scope: "project", content: "first", label: "n1", level: 0, embedding: null });
     await onNodeCreated(store, "project", node1.id, "n1", "first", null);
 
-    const node2 = await store.createNode({ scope: "project", content: "second", label: "n2", level: 0, embedding: null });
+    const node2 = await store.createNode({ source: "test", scope: "project", content: "second", label: "n2", level: 0, embedding: null });
     await onNodeCreated(store, "project", node2.id, "n2", "second", null);
 
     const edges = await store.getTemporalEdges(node1.id, "outgoing");
@@ -84,10 +84,10 @@ describe("auto-edges", () => {
   test("extractLabelRefs detects label:xxx patterns", async () => {
     const { store } = setup();
 
-    const node1 = await store.createNode({ scope: "project", content: "a", label: "bug:foo", level: 0, embedding: null });
-    const node2 = await store.createNode({ scope: "project", content: "b", label: "decision:bar", level: 0, embedding: null });
+    const node1 = await store.createNode({ source: "test", scope: "project", content: "a", label: "bug:foo", level: 0, embedding: null });
+    const node2 = await store.createNode({ source: "test", scope: "project", content: "b", label: "decision:bar", level: 0, embedding: null });
 
-    const source = await store.createNode({ scope: "project", content: "related to bug:foo and decision:bar", label: "src", level: 0, embedding: null });
+    const source = await store.createNode({ source: "test", scope: "project", content: "related to bug:foo and decision:bar", label: "src", level: 0, embedding: null });
     await onNodeCreated(store, "project", source.id, "src", "related to bug:foo and decision:bar", "session-3");
 
     const outgoing = await store.getTemporalEdges(source.id, "outgoing");
@@ -97,7 +97,7 @@ describe("auto-edges", () => {
 
   test("ignores label:xxx patterns that don't exist in the store", async () => {
     const { store } = setup();
-    const node = await store.createNode({ scope: "project", content: "mentioning bug:nonexistent should not crash", label: "n", level: 0, embedding: null });
+    const node = await store.createNode({ source: "test", scope: "project", content: "mentioning bug:nonexistent should not crash", label: "n", level: 0, embedding: null });
     await onNodeCreated(store, "project", node.id, "n", "mentioning bug:nonexistent should not crash", "session-4");
 
     const edges = await store.getTemporalEdges(node.id, "outgoing");
@@ -106,7 +106,7 @@ describe("auto-edges", () => {
 
   test("does not create self-referencing edge", async () => {
     const { store } = setup();
-    const node = await store.createNode({ scope: "project", content: "self-reference to bug:self", label: "bug:self", level: 0, embedding: null });
+    const node = await store.createNode({ source: "test", scope: "project", content: "self-reference to bug:self", label: "bug:self", level: 0, embedding: null });
     await onNodeCreated(store, "project", node.id, "bug:self", "self-reference to bug:self", "session-5");
 
     const outgoing = await store.getTemporalEdges(node.id, "outgoing");
@@ -118,11 +118,11 @@ describe("auto-edges", () => {
     const { store } = setup();
     setSessionId("session-a");
 
-    const n1 = await store.createNode({ scope: "project", content: "session a first", label: "a1", level: 0, embedding: null });
+    const n1 = await store.createNode({ source: "test", scope: "project", content: "session a first", label: "a1", level: 0, embedding: null });
     await onNodeCreated(store, "project", n1.id, "a1", "session a first", "session-a");
 
     setSessionId("session-b");
-    const n2 = await store.createNode({ scope: "project", content: "session b first", label: "b1", level: 0, embedding: null });
+    const n2 = await store.createNode({ source: "test", scope: "project", content: "session b first", label: "b1", level: 0, embedding: null });
     await onNodeCreated(store, "project", n2.id, "b1", "session b first", "session-b");
 
     const aEdges = await store.getTemporalEdges(n1.id, "outgoing");

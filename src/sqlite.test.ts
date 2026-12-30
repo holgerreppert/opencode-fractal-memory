@@ -30,6 +30,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Hello world",
       summary: null,
@@ -61,6 +62,7 @@ describe("sqlite store", () => {
     // Don't call ensureSeed() to avoid label collision
 
     const node = await store.createNode({
+      source: "test",
       scope: "global",
       label: "rule:mandatory:test",
       content: "Test rule with colons",
@@ -82,6 +84,7 @@ describe("sqlite store", () => {
     const { dir, globalDbPath } = await mkTmpDir();
     const store = createMemoryStore(dir, globalDbPath);
     await store.createNode({
+      source: "test",
       scope: "global",
       label: "valid-label",
       content: "Test",
@@ -112,6 +115,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const created = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Test content",
       level: 0,
@@ -138,6 +142,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "To be deleted",
       level: 0,
@@ -155,6 +160,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       label: "to-delete",
       content: "To be deleted",
@@ -192,6 +198,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Test",
       level: 0,
@@ -212,6 +219,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Test",
       level: 0,
@@ -235,6 +243,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Original",
       level: 0,
@@ -255,6 +264,7 @@ describe("sqlite store", () => {
 
     // Curated keywords present → a content-only update must preserve them.
     const withKeywords = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Curated node",
       keywords: "alpha,beta",
@@ -267,6 +277,7 @@ describe("sqlite store", () => {
 
     // No keywords on the row → content-only update fills them in.
     const withoutKeywords = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Bare node",
       level: 0,
@@ -289,9 +300,9 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "Level 0", level: 0, parentIds: null, embedding: null });
-    await store.createNode({ scope: "project", content: "Level 1", level: 1, parentIds: null, embedding: null });
-    await store.createNode({ scope: "project", content: "Level 2", level: 2, parentIds: null, embedding: null });
+    await store.createNode({ source: "test", scope: "project", content: "Level 0", level: 0, parentIds: null, embedding: null });
+    await store.createNode({ source: "test", scope: "project", content: "Level 1", level: 1, parentIds: null, embedding: null });
+    await store.createNode({ source: "test", scope: "project", content: "Level 2", level: 2, parentIds: null, embedding: null });
 
     const level0 = await store.listNodes("project", 0);
     const all = await store.listNodes("project");
@@ -305,9 +316,9 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "Project A content", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "Project B content", level: 0, parentIds: null, embedding: null, projectName: "project-b" });
-    await store.createNode({ scope: "project", content: "Another A", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "Project A content", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "Project B content", level: 0, parentIds: null, embedding: null, projectName: "project-b" });
+    await store.createNode({ source: "test", scope: "project", content: "Another A", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
 
     const filtered = await store.listNodes("project", undefined, 50, 0, undefined, "project-a");
     expect(filtered.every(n => n.projectName === "project-a")).toBe(true);
@@ -323,6 +334,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "To be deleted",
       level: 0,
@@ -357,9 +369,9 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "Test 1", level: 0, parentIds: null, embedding: null });
-    await store.createNode({ scope: "project", content: "Test 2", level: 1, parentIds: null, embedding: null });
-    await store.createNode({ scope: "project", content: "Test 3", level: 0, parentIds: null, embedding: null });
+    await store.createNode({ source: "test", scope: "project", content: "Test 1", level: 0, parentIds: null, embedding: null });
+    await store.createNode({ source: "test", scope: "project", content: "Test 2", level: 1, parentIds: null, embedding: null });
+    await store.createNode({ source: "test", scope: "project", content: "Test 3", level: 0, parentIds: null, embedding: null });
 
     const stats = await store.getFractalStats("project");
 
@@ -373,9 +385,9 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "A1", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "A2", level: 1, parentIds: null, embedding: null, projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "B1", level: 0, parentIds: null, embedding: null, projectName: "project-b" });
+    await store.createNode({ source: "test", scope: "project", content: "A1", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "A2", level: 1, parentIds: null, embedding: null, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "B1", level: 0, parentIds: null, embedding: null, projectName: "project-b" });
 
     const stats = await store.getFractalStats("project", "project-a");
     expect(stats.totalNodes).toBe(2);
@@ -389,6 +401,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Leaf node",
       level: 0,
@@ -409,6 +422,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const leaf = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Leaf",
       level: 0,
@@ -417,6 +431,7 @@ describe("sqlite store", () => {
     });
 
     const parent = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Parent",
       level: 1,
@@ -440,6 +455,7 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
 
     const grandparent = await store.createNode({
+      source: "test",
       scope: "project",
       label: "arch:test-grandparent",
       content: "Grandparent",
@@ -448,6 +464,7 @@ describe("sqlite store", () => {
       embedding: null,
     });
     const parent = await store.createNode({
+      source: "test",
       scope: "project",
       label: "arch:test-parent",
       content: "Parent",
@@ -456,6 +473,7 @@ describe("sqlite store", () => {
       embedding: null,
     });
     const child = await store.createNode({
+      source: "test",
       scope: "project",
       label: "lesson:test-child",
       content: "Child",
@@ -475,6 +493,7 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
 
     const orphan = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Orphan",
       level: 0,
@@ -493,8 +512,8 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "Test 1", level: 0, parentIds: null, embedding: null });
-    await store.createNode({ scope: "project", content: "Test 2", level: 0, parentIds: null, embedding: null });
+    await store.createNode({ source: "test", scope: "project", content: "Test 1", level: 0, parentIds: null, embedding: null });
+    await store.createNode({ source: "test", scope: "project", content: "Test 2", level: 0, parentIds: null, embedding: null });
 
     const clusters = await store.detectTopicBoundaries("project", 0.7);
 
@@ -507,8 +526,8 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const emb = Array.from({length: 384}).fill(0.05);
-    await store.createNode({ scope: "project", content: "X".repeat(100), level: 0, parentIds: null, embedding: emb, projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "Y".repeat(100), level: 0, parentIds: null, embedding: emb, projectName: "project-b" });
+    await store.createNode({ source: "test", scope: "project", content: "X".repeat(100), level: 0, parentIds: null, embedding: emb, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "Y".repeat(100), level: 0, parentIds: null, embedding: emb, projectName: "project-b" });
 
     const clusters = await store.detectTopicBoundaries("project", 0.99, "project-a");
     const allInCluster = clusters.flat();
@@ -522,8 +541,8 @@ describe("sqlite store", () => {
 
     const embedding = Array.from({length: 384}).fill(0.1);
     
-    await store.createNode({ scope: "project", content: "Level 0", level: 0, parentIds: null, embedding });
-    await store.createNode({ scope: "project", content: "Level 1", level: 1, parentIds: null, embedding });
+    await store.createNode({ source: "test", scope: "project", content: "Level 0", level: 0, parentIds: null, embedding });
+    await store.createNode({ source: "test", scope: "project", content: "Level 1", level: 1, parentIds: null, embedding });
 
     const results = await store.searchByEmbedding(embedding, 10, { minLevel: 1, maxLevel: 1 });
 
@@ -541,8 +560,8 @@ describe("sqlite store", () => {
     const embA = Array.from({length: 384}).fill(0.1);
     const embB = Array.from({length: 384}).fill(0.5);
 
-    await store.createNode({ scope: "project", content: "Project A node", level: 0, parentIds: null, embedding: embA, projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "Project B node", level: 0, parentIds: null, embedding: embB, projectName: "project-b" });
+    await store.createNode({ source: "test", scope: "project", content: "Project A node", level: 0, parentIds: null, embedding: embA, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "Project B node", level: 0, parentIds: null, embedding: embB, projectName: "project-b" });
 
     const results = await store.searchByEmbedding(embA, 10, { projectName: "project-a" });
     expect(results.length).toBe(1);
@@ -555,6 +574,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({ 
+      source: "test",
       scope: "project", 
       content: "This is a longer content that is over 100 characters so it should pass the compression filter when force is used. The compression helper filters nodes with short content.",
       level: 0, 
@@ -574,8 +594,8 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "X".repeat(150), level: 0, parentIds: null, embedding: null, projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "Y".repeat(150), level: 0, parentIds: null, embedding: null, projectName: "project-b" });
+    await store.createNode({ source: "test", scope: "project", content: "X".repeat(150), level: 0, parentIds: null, embedding: null, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "Y".repeat(150), level: 0, parentIds: null, embedding: null, projectName: "project-b" });
 
     const filtered = await store.getCompressionCandidates("project", 0, undefined, true, "project-a");
     expect(filtered.length).toBe(1);
@@ -624,6 +644,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     await store.createNode({
+      source: "test",
       scope: "project",
       content: "Created a new authentication module with JWT support",
       summary: null,
@@ -636,6 +657,7 @@ describe("sqlite store", () => {
     });
 
     await store.createNode({
+      source: "test",
       scope: "project",
       content: "Weekly summary of authentication work",
       summary: null,
@@ -648,6 +670,7 @@ describe("sqlite store", () => {
     });
 
     await store.createNode({
+      source: "test",
       scope: "project",
       content: "Quarterly authentication overview",
       summary: null,
@@ -674,8 +697,8 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "Auth module in project A", level: 0, parentIds: null, embedding: Array(384).fill(0.1), projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "Auth module in project B", level: 0, parentIds: null, embedding: Array(384).fill(0.1), projectName: "project-b" });
+    await store.createNode({ source: "test", scope: "project", content: "Auth module in project A", level: 0, parentIds: null, embedding: Array(384).fill(0.1), projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "Auth module in project B", level: 0, parentIds: null, embedding: Array(384).fill(0.1), projectName: "project-b" });
 
     const results = await store.drilldownQuery("auth module", 10, "project-a");
     expect(results.length).toBeGreaterThanOrEqual(1);
@@ -687,8 +710,8 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "SQLite WAL mode legacy note for A", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "SQLite WAL mode legacy note for B", level: 0, parentIds: null, embedding: null, projectName: "project-b" });
+    await store.createNode({ source: "test", scope: "project", content: "SQLite WAL mode legacy note for A", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "SQLite WAL mode legacy note for B", level: 0, parentIds: null, embedding: null, projectName: "project-b" });
 
     const results = await store.drilldownQuery("SQLite WAL mode", 5, "project-a");
     expect(results.length).toBeGreaterThan(0);
@@ -700,8 +723,8 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "SQLite WAL mode explained in detail here", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "SQLite WAL mode explained in detail here", level: 0, parentIds: null, embedding: null, projectName: "project-b" });
+    await store.createNode({ source: "test", scope: "project", content: "SQLite WAL mode explained in detail here", level: 0, parentIds: null, embedding: null, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "SQLite WAL mode explained in detail here", level: 0, parentIds: null, embedding: null, projectName: "project-b" });
 
     const results = await store.searchByEmbedding(Array.from({ length: 384 }).fill(0.1) as number[], 10, {
       queryText: "SQLite WAL mode",
@@ -717,6 +740,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     await store.createNode({
+      source: "test",
       scope: "project",
       content: "User prefers concise responses and uses Bun as runtime. Uses git for version control.",
       summary: null,
@@ -729,6 +753,7 @@ describe("sqlite store", () => {
     });
 
     await store.createNode({
+      source: "test",
       scope: "project",
       content: "Project uses Python for backend. Added new migration for user table in auth.py",
       summary: null,
@@ -819,6 +844,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     await store.createNode({
+      source: "test",
       scope: "project",
       content: "Low importance node that should be pruned.",
       summary: null,
@@ -831,6 +857,7 @@ describe("sqlite store", () => {
     });
 
     await store.createNode({
+      source: "test",
       scope: "project",
       content: "High importance node that should be kept.",
       summary: null,
@@ -877,6 +904,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     await store.createNode({
+      source: "test",
       scope: "project",
       label: "sqlite-setup",
       content: "SQLite database setup with WAL mode for concurrent access. Uses bun:sqlite module.",
@@ -890,6 +918,7 @@ describe("sqlite store", () => {
     });
 
     await store.createNode({
+      source: "test",
       scope: "project",
       label: "auth-config",
       content: "Authentication configuration using JWT tokens and passport middleware.",
@@ -919,6 +948,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const targetNode = await store.createNode({
+      source: "test",
       scope: "project",
       label: "user-preferences",
       content: "User prefers concise responses and TypeScript.",
@@ -932,6 +962,7 @@ describe("sqlite store", () => {
     });
 
     const sourceNode = await store.createNode({
+      source: "test",
       scope: "project",
       label: "auth-implementation",
       content: "Used JWT tokens for auth. See [[user-preferences]] for format preferences.",
@@ -1303,6 +1334,7 @@ describe("sqlite store", () => {
 
     // Create a node and force it to be a candidate
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Test node for compression",
       level: 0,
@@ -1325,6 +1357,7 @@ describe("sqlite store", () => {
 
     // Create a test node with content that can be embedded
     await store.createNode({
+      source: "test",
       scope: "project",
       label: "test-drilldown",
       content: "This is a test node for drilldown query functionality",
@@ -1342,6 +1375,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Low importance node",
       level: 0,
@@ -1367,8 +1401,8 @@ describe("sqlite store", () => {
     const store = createMemoryStore(dir, globalDbPath);
     await store.ensureSeed();
 
-    await store.createNode({ scope: "project", content: "Low in A", level: 0, parentIds: null, embedding: null, importance: 0.2, projectName: "project-a" });
-    await store.createNode({ scope: "project", content: "Low in B", level: 0, parentIds: null, embedding: null, importance: 0.2, projectName: "project-b" });
+    await store.createNode({ source: "test", scope: "project", content: "Low in A", level: 0, parentIds: null, embedding: null, importance: 0.2, projectName: "project-a" });
+    await store.createNode({ source: "test", scope: "project", content: "Low in B", level: 0, parentIds: null, embedding: null, importance: 0.2, projectName: "project-b" });
 
     const result = await store.pruneNodes("project", {
       minAccessCount: 0, maxAgeDays: 1000, minImportance: 0.5, dryRun: true, projectName: "project-a",
@@ -1385,6 +1419,7 @@ describe("sqlite store", () => {
     const specialContent = "Test with `backticks`, *italics*, **bold**, <html>, 'quotes', \"double quotes\"";
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: specialContent,
       level: 0,
@@ -1404,6 +1439,7 @@ describe("sqlite store", () => {
     const unicodeContent = "Unicode: 你好 🎉 émoji ñ日本語 한국어";
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: unicodeContent,
       level: 0,
@@ -1427,6 +1463,7 @@ describe("sqlite store", () => {
     Tab:\tcharacter`;
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: multilineContent,
       level: 0,
@@ -1444,6 +1481,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     await store.createNode({
+      source: "test",
       scope: "global",
       content: "Global node",
       level: 0,
@@ -1452,6 +1490,7 @@ describe("sqlite store", () => {
     });
 
     await store.createNode({
+      source: "test",
       scope: "project",
       content: "Project node",
       level: 0,
@@ -1480,6 +1519,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Test usefulness",
       level: 0,
@@ -1496,6 +1536,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Test update",
       level: 0,
@@ -1515,6 +1556,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Test timesHelpful",
       level: 0,
@@ -1534,6 +1576,7 @@ describe("sqlite store", () => {
     await store.ensureSeed();
 
     const node = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Test search usage tracking",
       level: 0,
@@ -1559,6 +1602,7 @@ describe("sqlite store", () => {
 
     // Create nodes with different usefulness scores
     const lowUsefulness = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Low usefulness node",
       level: 0,
@@ -1567,6 +1611,7 @@ describe("sqlite store", () => {
     });
 
     const highUsefulness = await store.createNode({
+      source: "test",
       scope: "project",
       content: "High usefulness node",
       level: 0,
@@ -1594,6 +1639,7 @@ describe("sqlite store", () => {
 
     // Create nodes with similar but not identical content
     const node1 = await store.createNode({
+      source: "test",
       scope: "project",
       content: "First test node for ranking",
       level: 0,
@@ -1602,6 +1648,7 @@ describe("sqlite store", () => {
     });
 
     const node2 = await store.createNode({
+      source: "test",
       scope: "project",
       content: "Second test node for ranking",
       level: 0,
@@ -1625,6 +1672,7 @@ describe("sqlite store", () => {
       await store.ensureSeed();
 
       const node = await store.createNode({
+        source: "test",
         scope: "project",
         content: "A concept",
         type: "concept",
@@ -1641,6 +1689,7 @@ describe("sqlite store", () => {
       await store.ensureSeed();
 
       const node = await store.createNode({
+        source: "test",
         scope: "project",
         content: "A howto",
         type: "howto",
@@ -1657,6 +1706,7 @@ describe("sqlite store", () => {
       await store.ensureSeed();
 
       const node = await store.createNode({
+        source: "test",
         scope: "project",
         content: "An event",
         type: "event",
@@ -1673,6 +1723,7 @@ describe("sqlite store", () => {
       await store.ensureSeed();
 
       const node = await store.createNode({
+        source: "test",
         scope: "project",
         content: "A summary",
         type: "summary",
@@ -1691,6 +1742,7 @@ describe("sqlite store", () => {
       await store.ensureSeed();
 
       const node = await store.createNode({
+        source: "test",
         scope: "project",
         content: "Tagged content",
         tags: ["test", "example", "demo"],
@@ -1733,6 +1785,7 @@ describe("sqlite store", () => {
       await store.ensureSeed();
 
       const node = await store.createNode({
+        source: "test",
         scope: "project",
         content: "Verifiable content",
         type: "fact",

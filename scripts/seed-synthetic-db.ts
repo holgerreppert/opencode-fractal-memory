@@ -32,6 +32,7 @@ async function seed(): Promise<void> {
     const def = NODES[i]!;
     const embedding = await generateEmbedding(def.content);
     const node = await store.createNode({
+      source: "manual",
       scope: "project",
       label: def.label,
       content: def.content,
