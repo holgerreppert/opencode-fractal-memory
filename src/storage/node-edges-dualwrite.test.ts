@@ -10,12 +10,16 @@ async function mkTmpDir(): Promise<{ dir: string; globalDbPath: string }> {
 }
 
 /** Read parent edges directly — the dual-write is a storage-layer guarantee, tested via SQL. */
-async function parentEdges(dbPath: string): Promise<Array<{ from_id: string; to_id: string }>> {
+async function edgesByKind(dbPath: string, kind: string): Promise<Array<{ from_id: string; to_id: string }>> {
   const { Database } = await import("bun:sqlite");
   const db = new Database(dbPath, { readonly: true });
-  const rows = db.query("SELECT from_id, to_id FROM node_edges WHERE kind = 'parent'").all() as Array<{ from_id: string; to_id: string }>;
+  const rows = db.query("SELECT from_id, to_id FROM node_edges WHERE kind = ?").all(kind) as Array<{ from_id: string; to_id: string }>;
   db.close();
   return rows;
+}
+
+async function parentEdges(dbPath: string): Promise<Array<{ from_id: string; to_id: string }>> {
+  return edgesByKind(dbPath, "parent");
 }
 
 describe("node_edges dual-write consistency (v42)", () => {
@@ -145,5 +149,60 @@ describe("node_edges dual-write consistency (v42)", () => {
     // edges unchanged: a still has no parent
     const edges = await parentEdges(globalDbPath);
     expect(edges.filter(e => e.from_id === a.id).length).toBe(0);
+  });
+});
+
+describe("forward-ref resolver (R1)", () => {
+  test("parent_ids label resolves to an edge when the target node is created", async () => {
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+    await store.ensureSeed();
+
+    const child = await store.createNode({ scope: "project", label: "r1:child", content: "child", summary: null, level: 0, parentIds: ["r1:future-parent"], embedding: null, importance: 0.5, type: "note", metadata: null });
+    // unresolved forward ref → no edge yet
+    expect((await parentEdges(globalDbPath)).filter(e => e.from_id === child.id).length).toBe(0);
+
+    const parent = await store.createNode({ scope: "project", label: "r1:future-parent", content: "now exists", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+
+    const edges = await parentEdges(globalDbPath);
+    expect(edges).toContainEqual({ from_id: child.id, to_id: parent.id });
+
+    // cache semantics unchanged: parent_ids keeps the label form (reads resolve lazily)
+    const reloaded = await store.getNode(child.id);
+    expect(reloaded?.parentIds).toEqual(["r1:future-parent"]);
+  });
+
+  test("stale forward-ref that would close a cycle is skipped — create still succeeds", async () => {
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+    await store.ensureSeed();
+
+    // a waits on b's label while b will take a as parent → a→b would close b→a
+    const a = await store.createNode({ scope: "project", label: "r1:cyc-a", content: "a", summary: null, level: 0, parentIds: ["r1:cyc-b"], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const b = await store.createNode({ scope: "project", label: "r1:cyc-b", content: "b", summary: null, level: 0, parentIds: [a.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+
+    const edges = await parentEdges(globalDbPath);
+    expect(edges).toContainEqual({ from_id: b.id, to_id: a.id }); // b→a stands
+    expect(edges.filter(e => e.from_id === a.id).length).toBe(0); // a→b cycle edge skipped, no partial mutation
+
+    // cache keeps its tolerated cycle (existing read-time visited guard handles it)
+    const reloadedA = await store.getNode(a.id);
+    expect(reloadedA?.parentIds).toEqual(["r1:cyc-b"]);
+  });
+
+  test("pending memory_links row resolves to a references edge when target created", async () => {
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+    await store.ensureSeed();
+
+    const src = await store.createNode({ scope: "project", label: "r1:src", content: "see [[r1-future-link]] for details", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    // link stored as pending (target_id NULL) → no references edge yet
+    expect((await edgesByKind(globalDbPath, "references")).filter(e => e.from_id === src.id).length).toBe(0);
+
+    // link labels are colon-free (extractLinks regex) — node label must match exactly
+    const tgt = await store.createNode({ scope: "project", label: "r1-future-link", content: "target", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+
+    const refs = await edgesByKind(globalDbPath, "references");
+    expect(refs).toContainEqual({ from_id: src.id, to_id: tgt.id });
   });
 });

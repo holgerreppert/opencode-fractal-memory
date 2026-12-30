@@ -12,7 +12,7 @@ import {
 } from "./type-metadata";
 import { tokenize } from "../utils";
 import { updateBM25Index } from "./search-helpers";
-import { addEdge, wouldCreateParentCycle, resolveEdgeTarget } from "./node-edges";
+import { addEdge, wouldCreateParentCycle, resolveEdgeTarget, resolvePendingParentLabels } from "./node-edges";
 
 const CreateNodeSchema = z.object({
   scope: z.enum(["global", "project"]),
@@ -319,6 +319,13 @@ export async function queryCreateNode(
       }
       for (const parentId of resolved) addEdge(db, id, parentId, "parent");
     }
+  }
+
+  // Forward refs (R1) — AFTER this node's own parent edges above: a stale
+  // referrer's new edge could cycle back through this node, and that skip
+  // (not this create) must be what fails closed.
+  if (node.label) {
+    resolvePendingParentLabels(db, node.label, id);
   }
 
   updateBM25Index(db, id, node.content, node.label, node.scope, autoSummary ?? null, autoKeywords ?? null);

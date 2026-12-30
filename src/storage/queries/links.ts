@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { MemoryScope } from "../types";
+import { addEdge } from "./node-edges";
 
 export async function queryStoreLinks(
   db: Database,
@@ -36,7 +37,18 @@ export function queryUpdateLinksForNewNode(
   label: string,
   nodeId: string
 ): void {
+  // R1 dual-write: collect the pending rows first, then resolve them AND mirror
+  // each resolution as a kind='references' edge (from=source, to=target) so the
+  // edge read path (R5) sees exactly what memory_links resolves.
+  const pending = db
+    .query("SELECT source_id FROM memory_links WHERE target_label = ? AND target_id IS NULL")
+    .all(label) as Array<{ source_id: string }>;
+  if (pending.length === 0) return;
   db.run("UPDATE memory_links SET target_id = ? WHERE target_label = ? AND target_id IS NULL", [nodeId, label]);
+  for (const row of pending) {
+    if (row.source_id === nodeId) continue; // node_edges CHECK(from_id <> to_id)
+    addEdge(db, row.source_id, nodeId, "references");
+  }
 }
 
 export function queryGetLinks(db: Database, sourceId: string): { target_label: string; target_id: string | null }[] {

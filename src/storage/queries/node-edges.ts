@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { memLog } from "../../logging";
 
 /**
  * n:m node_edges access layer (migration v42, plan task:n-m-node-links-implementation-2026-12-29).
@@ -103,6 +104,49 @@ export function replaceParentEdges(db: Database, childId: string, parentIds: str
   }
   for (const id of resolved) {
     if (!existingSet.has(id)) addEdge(db, childId, id, "parent");
+  }
+}
+
+/**
+ * Forward-ref resolver (R1): a node with `label` was just created — other nodes'
+ * parent_ids may reference that label (unresolvable until now, so they have no
+ * edge while the cache walk resolved them lazily at read time). Re-resolve their
+ * parent edges so edge reads match cache reads. Mirrors queries/links.ts
+ * queryUpdateLinksForNewNode for kind='parent'.
+ *
+ * - Label-gated: only runs on labeled creates; the LIKE is a prefilter over the
+ *   parent_ids column (membership re-verified by replaceParentEdges).
+ * - Same-db only — identical scope limitation as resolveEdgeTarget/v42 backfill.
+ * - Cycle caused by ANOTHER node's stale forward-ref must not fail this create:
+ *   replaceParentEdges validates the cycle BEFORE mutating, so catch-and-skip
+ *   leaves that row's edges untouched (cache keeps its tolerated cycle).
+ */
+export function resolvePendingParentLabels(db: Database, label: string, newId: string): void {
+  const rows = db
+    .query(
+      `SELECT id, parent_ids FROM memory_nodes
+       WHERE parent_ids IS NOT NULL AND json_valid(parent_ids)
+         AND parent_ids LIKE ? AND id != ?`,
+    )
+    .all(`%"${label}"%`, newId) as Array<{ id: string; parent_ids: string }>;
+  for (const row of rows) {
+    let parents: unknown;
+    try {
+      parents = JSON.parse(row.parent_ids);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parents) || !parents.includes(label)) continue; // LIKE prefilter miss
+    try {
+      replaceParentEdges(db, row.id, parents as string[]);
+    } catch (e) {
+      memLog("warn", "node-edges", "forward-ref cycle skipped on create", {
+        referrer: row.id,
+        label,
+        newId,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
   }
 }
 
