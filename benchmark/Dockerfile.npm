@@ -1,0 +1,39 @@
+# Benchmark variant: plugin loaded via opencode's AUTOMATIC npm plugin mechanism
+# (bare package name in opencode.json → opencode installs/updates it itself),
+# instead of a baked repo copy. Complements benchmark/Dockerfile (source variant).
+#
+# Build from the REPO ROOT:
+#   docker build -f benchmark/Dockerfile.npm -t opencode-bench:npm .
+FROM ghcr.io/anomalyco/opencode:2.6.7
+
+USER root
+
+RUN apk add --no-cache git curl ca-certificates bash
+
+# Same non-root user as the source variant (uid 1000 = typical host uid)
+RUN adduser -D -u 1000 bench
+
+ENV OPENCODE_HOME=/home/bench/.config/opencode
+ENV HOME=/home/bench
+
+# Isolated config: BARE npm name — opencode resolves it through its own
+# package-installation path (the "automatic plugin way"), not a local path.
+RUN mkdir -p "$OPENCODE_HOME" && \
+    printf '%s\n' \
+      '{' \
+      '  "$schema": "https://opencode.ai/config.json",' \
+      '  "plugins": ["opencode-fractal-memory"]' \
+      '}' > "$OPENCODE_HOME/opencode.json" && \
+    chown -R bench:bench /home/bench/.config
+
+USER bench
+
+# Pre-install at build time (pinned exact version = reproducible benchmark images;
+# a bare config name alone would install in the background at first run, racing a
+# one-shot `opencode run`). Registry version: https://www.npmjs.com/package/opencode-fractal-memory
+RUN opencode plugin add opencode-fractal-memory@0.10.3
+
+WORKDIR /home/bench/work
+
+ENTRYPOINT ["opencode"]
+CMD ["--version"]
