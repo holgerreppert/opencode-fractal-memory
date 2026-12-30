@@ -21,4 +21,10 @@ jobs:
         run: |
           mkdir -p scripts/benchmark/data
           curl -fsSL --retry 3 https://raw.githubusercontent.com/snap-research/LoCoMo/main/data/locomo10.json -o scripts/benchmark/data/locomo10.json
+      # Synthetic retrieval floors (search.synthetic.test.ts) — fixture is gitignored,
+      # seed it here so the HR@10 regression floors gate every main push/PR.
+      - name: Seed synthetic fixture
+        run: bun run scripts/seed-synthetic-db.ts
+      - name: Synthetic retrieval quality floors
+        run: bun test src/storage/search.synthetic.test.ts
       - run: bun run test:slow

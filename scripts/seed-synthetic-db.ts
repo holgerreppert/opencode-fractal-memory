@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createSqliteMemoryStore } from "../src/storage/sqlite";
-import { generateEmbedding } from "../src/embeddings";
+import { generateEmbedding } from "../src/infrastructure/llm/embeddings";
 import { NODES, QAS, TEMPORAL_EDGES } from "./benchmark/datasets/synthetic";
 
 const DEFAULT_OUT = "tests/dbs/synthetic-seeded";

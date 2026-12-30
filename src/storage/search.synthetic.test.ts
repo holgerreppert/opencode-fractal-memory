@@ -66,7 +66,6 @@ describe("Synthetic retrieval quality", () => {
 
   test("load pre-seeded database and QA embeddings", async () => {
     store = createSqliteMemoryStore(DB_DIR, DB_PATH);
-    await store.rebuildHNSWIndex("project");
 
     const raw = JSON.parse(fs.readFileSync(QA_PATH, "utf-8"));
     qaEntries = raw as QaEmbeddingEntry[];
@@ -99,31 +98,17 @@ describe("Synthetic retrieval quality", () => {
       for (const entry of info.entries) {
         const evidenceLabels = new Set(entry.evidence);
         if (evidenceLabels.size === 0 && entry.category !== 6) continue;
-        if (evidenceLabels.size === 0) {
-          const retrieved = await store.searchByEmbedding(entry.embedding, 10, {
-            scope: "all",
-            queryText: entry.question,
-            rerank: true,
-            temporalHops: 2,
-          });
-          for (const k of KS) {
-            const metrics = computeMetrics(evidenceLabels, retrieved, k);
-            const acc = byK.get(k)!;
-            acc.hitRates.push(metrics.hitRate);
-            acc.recalls.push(metrics.recall);
-            acc.precisions.push(metrics.precision);
-            acc.mrrs.push(metrics.mrr);
-          }
-          done++;
-          continue;
-        }
-
-        const retrieved = await store.searchByEmbedding(entry.embedding, 10, {
-          scope: "all",
-          queryText: entry.question,
-          rerank: true,
-          temporalHops: 2,
-        });
+        // Empty-evidence entries (adversarial, cat 6) score deterministic zeros —
+        // computeMetrics can never hit against an empty set, so skip the search.
+        const retrieved = evidenceLabels.size > 0
+          ? await store.searchByEmbedding(entry.embedding, 10, {
+              scope: "all",
+              queryText: entry.question,
+              rerank: true,
+              rerankMode: "keyword",
+              temporalHops: 2,
+            })
+          : [];
 
         for (const k of KS) {
           const metrics = computeMetrics(evidenceLabels, retrieved, k);
@@ -176,14 +161,23 @@ describe("Synthetic retrieval quality", () => {
     }
 
     expect(results.size).toBeGreaterThanOrEqual(5);
+    // All six categories present, including adversarial (empty evidence → zeros by design).
+    for (const cat of [1, 2, 3, 4, 5, 6]) {
+      expect(results.has(cat)).toBe(true);
+      expect(results.get(cat)!.get(10)!.count).toBeGreaterThan(0);
+    }
 
     // Regression floor: since 2026-08-03 (scope isolation) this eval silently searched
     // only the 2 global nodes (fixture is 80/82 project scope) and scored 0.0% everywhere
     // while still passing structure-only assertions. Floors on the well-behaved categories
     // (actuals: direct 88.9%, paraphrase 85.7%, hard_negative 92.0% HR@10) catch a repeat.
-    // temporal (23.8%) and adversarial (0% by design — unanswerable distractors) excluded.
+    // temporal (23.8%) excluded — weak but non-zero, floors would be flaky.
     expect(results.get(1)!.get(10)!.hitRate).toBeGreaterThanOrEqual(0.5);
     expect(results.get(2)!.get(10)!.hitRate).toBeGreaterThanOrEqual(0.5);
     expect(results.get(4)!.get(10)!.hitRate).toBeGreaterThanOrEqual(0.5);
+    // Adversarial = unanswerable distractor queries, all with empty evidence →
+    // guaranteed 0.0 by construction. A nonzero value means those QA entries gained
+    // evidence labels and the category semantics changed — reclassify, don't floor.
+    expect(results.get(6)!.get(10)!.hitRate).toBe(0);
   });
 });
