@@ -95,6 +95,18 @@ export async function migrateFromProjectDb(
         LEFT JOIN memory_nodes l ON l.label = p.value
         WHERE COALESCE(t.id, l.id) IS NOT NULL AND COALESCE(t.id, l.id) <> n.id
       `);
+      // R4 gap fix (same class): the memory_links copy above runs AFTER the v43
+      // backfill at init — adopted link rows would have no references edges and
+      // R5's getLinkedNodes would miss them. Same idempotent statement as v43.
+      unifiedDb.run(`
+        INSERT OR IGNORE INTO node_edges (from_id, to_id, kind)
+        SELECT l.source_id, l.target_id, 'references'
+        FROM memory_links l
+        WHERE l.target_id IS NOT NULL
+          AND l.source_id <> l.target_id
+          AND EXISTS (SELECT 1 FROM memory_nodes n WHERE n.id = l.source_id)
+          AND EXISTS (SELECT 1 FROM memory_nodes n WHERE n.id = l.target_id)
+      `);
     }
 
     memLog("info", "storage", "Project DB migration complete", { migrated });

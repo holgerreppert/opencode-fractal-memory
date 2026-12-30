@@ -76,4 +76,38 @@ describe("migrateFromProjectDb", () => {
     // Idempotent: second run skips existing
     expect(await migrateFromProjectDb(provider, projectName)).toBe(0);
   });
+
+  test("adopted memory_links get references edges (R4 gap fix)", async () => {
+    const { provider, projectName, unified } = makeProvider(null);
+    const old = new Database(path.join(dir, ".opencode", "memory.db"));
+    old.run(`CREATE TABLE memory_nodes (
+      id TEXT PRIMARY KEY, scope TEXT, label TEXT, content TEXT, summary TEXT,
+      level INTEGER, parent_ids TEXT, embedding TEXT, embedding_blob BLOB,
+      created_at INTEGER, updated_at INTEGER, importance REAL, access_count INTEGER,
+      last_accessed INTEGER, type TEXT, metadata TEXT, sticky INTEGER DEFAULT 0,
+      ttl_days INTEGER, expires_at INTEGER, confidence REAL DEFAULT 0.5,
+      last_verified INTEGER, usefulness_score REAL DEFAULT 0, times_used INTEGER DEFAULT 0,
+      times_helpful INTEGER DEFAULT 0
+    )`);
+    old.run(`CREATE TABLE memory_links (source_id TEXT, target_label TEXT, target_id TEXT)`);
+    old.run(`INSERT INTO memory_nodes (id, scope, label, content, level, created_at, updated_at, importance)
+             VALUES ('n1', 'project', 'old-src', 'link to [[old-tgt]]', 0, 1, 1, 0.5)`);
+    old.run(`INSERT INTO memory_nodes (id, scope, label, content, level, created_at, updated_at, importance)
+             VALUES ('n2', 'project', 'old-tgt', 'target', 0, 1, 1, 0.5)`);
+    old.run(`INSERT INTO memory_links VALUES ('n1', 'old-tgt', 'n2')`);
+    old.run(`INSERT INTO memory_links VALUES ('n1', 'pending-label', NULL)`);
+    old.close();
+
+    await migrateFromProjectDb(provider, projectName);
+
+    const edges = unified.query(
+      "SELECT from_id, to_id FROM node_edges WHERE kind = 'references'",
+    ).all() as Array<{ from_id: string; to_id: string }>;
+    expect(edges).toEqual([{ from_id: "n1", to_id: "n2" }]); // pending NULL row has no edge
+
+    // Idempotent: second run doesn't duplicate
+    await migrateFromProjectDb(provider, projectName);
+    const count = unified.query("SELECT COUNT(*) AS c FROM node_edges WHERE kind = 'references'").get() as { c: number };
+    expect(count.c).toBe(1);
+  });
 });
