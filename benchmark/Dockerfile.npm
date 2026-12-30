@@ -10,6 +10,11 @@ USER root
 
 RUN apk add --no-cache git curl ca-certificates bash
 
+# bun: single package manager for this repo (DB inspection / scripts in-container,
+# parity with the source variant). Base image is Alpine (musl) — must take the
+# -alpine variant; the glibc build from oven/bun:1 fails with "required file not found".
+COPY --from=oven/bun:1-alpine /usr/local/bin/bun /usr/local/bin/bun
+
 # Same non-root user as the source variant (uid 1000 = typical host uid)
 RUN adduser -D -u 1000 bench
 
