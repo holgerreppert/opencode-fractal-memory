@@ -1,0 +1,10 @@
+# Docker build context ignore — keeps the benchmark image build context small
+# (node_modules alone is 1.1G). Used by `docker build -f benchmark/Dockerfile .`
+node_modules
+.git
+frontend/build
+frontend/.svelte-kit
+tests/dbs
+scripts/benchmark/data
+dist
+*.log
