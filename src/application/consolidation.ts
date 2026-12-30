@@ -126,6 +126,10 @@ export async function runConsolidation(
           embedding: factEmbedding,
           importance: Math.max(...cluster.map((n: MemoryNode) => n.importance || 0.3)) * 0.85,
           type: "fact",
+          // AGENTS.md: source on ALL node creation — consolidation is an
+          // automatic extraction path (metadata keeps the feature-specific
+          // sourceCount/sessionId fields).
+          source: "auto_extract",
           metadata: { source: "consolidation", sourceCount: cluster.length, sessionId: sessionId ?? "unknown" },
         });
         factCount++;

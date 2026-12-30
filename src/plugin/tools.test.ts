@@ -100,6 +100,9 @@ describe("memory_set alias schema parity", () => {
     const created = await store.getNodeByLabel("project", "test:alias-parity");
     expect(created.keywords).toBe("alpha,beta");
     expect(created.parentIds).toEqual(["arch:ranking-system"]);
+    // AGENTS.md: source set on ALL node creation — the memory tool (primary
+    // agent write path) must stamp it; it stayed NULL until 2026-12-30.
+    expect(created.source).toBe("manual");
 
     // Update path — the one hub relinking uses. New parent_ids must replace
     // the old vector; explicit keywords must win over the store's

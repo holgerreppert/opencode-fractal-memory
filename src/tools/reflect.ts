@@ -155,6 +155,7 @@ Your rules:`;
         importance: 0.8,
         type: "lesson",
         parentIds: null,
+        source: "reflection",
       });
 
       const analysisNodeLabel = `${label}:analysis`;
@@ -166,6 +167,7 @@ Your rules:`;
         importance: 0.6,
         type: "note",
         parentIds: [label],
+        source: "reflection",
       });
 
       const fixNodeLabel = `${label}:fix`;
@@ -178,6 +180,7 @@ Your rules:`;
         importance: 0.7,
         type: "note",
         parentIds: [label],
+        source: "reflection",
       });
 
       return `## Reflection Complete\n\nCreated lesson node: ${label}\n\n**Summary:** ${failedCalls.length} failures from ${stats.totalToolCalls} calls\n\n**Key lessons:**\n${lessons.join("\n")}\n\nReview and verify these lessons. Then use memory(mode="distill") to extract rules.`;

@@ -161,6 +161,9 @@ export function MemorySet(store: MemoryStore) {
         metadata,
         sticky,
         ttlDays: ttlDays ?? null,
+        // AGENTS.md: source set on ALL node creation. The memory tool is the
+        // primary agent write path — "manual" marks agent-authored nodes.
+        source: "manual",
       });
       
       const ttlSuffix = ttlDays ? ` [TTL: ${ttlDays}d]` : "";

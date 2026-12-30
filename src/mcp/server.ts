@@ -167,6 +167,7 @@ export async function createMemoryMcpServer(projectDir: string, globalDbPath: st
               importance: args.importance ?? 0.5,
               metadata,
               projectName: args.project_name ?? store.projectName,
+              source: "manual",
             });
             return { content: [{ type: "text" as const, text: JSON.stringify({ success: true, id: created.id, action: "created" }) }] };
           }

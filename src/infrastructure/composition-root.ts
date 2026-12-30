@@ -74,6 +74,9 @@ async function ensureSeedRules(store: MemoryStore): Promise<void> {
             // (rule:mandatory:intent hit exactly this, 2026-12-27).
             sticky: true,
             ttlDays: null,
+            // AGENTS.md: source on ALL node creation. Seeds are curated bundled
+            // content → "manual" (same bucket as skills/journal writes).
+            source: "manual",
             metadata: seed.metadata ?? null,
           });
           created++;
