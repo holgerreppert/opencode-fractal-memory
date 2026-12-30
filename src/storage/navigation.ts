@@ -2,11 +2,13 @@ import type { MemoryScope, MemoryNode, MemoryNodeLevel, FractalStats } from "./t
 
 export async function getNodeDepth(
   getNode: (id: string) => Promise<MemoryNode>,
+  getParents: (id: string) => Promise<string[]>,
   node: MemoryNode,
   depthCache: Map<string, number>,
   visited = new Set<string>()
 ): Promise<number> {
-  if (!node.parentIds || node.parentIds.length === 0) return 0;
+  const parentIds = await getParents(node.id);
+  if (parentIds.length === 0) return 0;
   if (visited.has(node.id)) return 0;
 
   const cached = depthCache.get(node.id);
@@ -15,10 +17,10 @@ export async function getNodeDepth(
   visited.add(node.id);
 
   let maxParentDepth = 0;
-  for (const parentId of node.parentIds) {
+  for (const parentId of parentIds) {
     try {
       const parent = await getNode(parentId);
-      const parentDepth = await getNodeDepth(getNode, parent, depthCache, visited);
+      const parentDepth = await getNodeDepth(getNode, getParents, parent, depthCache, visited);
       maxParentDepth = Math.max(maxParentDepth, parentDepth);
     } catch {
       // Parent not found, skip
@@ -32,6 +34,7 @@ export async function getNodeDepth(
 
 export async function retrieveFractal(
   getNode: (id: string) => Promise<MemoryNode>,
+  getParents: (id: string) => Promise<string[]>,
   id: string,
   maxDepth: number = 10
 ): Promise<{
@@ -49,11 +52,12 @@ export async function retrieveFractal(
 
   while (currentNode && depth < maxDepth) {
     path.push(currentNode);
-    if (!currentNode.parentIds || currentNode.parentIds.length === 0) break;
+    const parentIds = await getParents(currentNode.id);
+    if (parentIds.length === 0) break;
     if (visited.has(currentNode.id)) break;
     visited.add(currentNode.id);
 
-    const parentId = currentNode.parentIds[0];
+    const parentId = parentIds[0];
     if (!parentId) break;
 
     try {
@@ -75,6 +79,7 @@ export async function retrieveFractal(
 export async function getFractalStats(
   listNodes: (scope: MemoryScope | "all") => Promise<MemoryNode[]>,
   getNode: (id: string) => Promise<MemoryNode>,
+  getParents: (id: string) => Promise<string[]>,
   scope: MemoryScope | "all"
 ): Promise<FractalStats> {
   const depthCache = new Map<string, number>();
@@ -91,9 +96,10 @@ export async function getFractalStats(
     scopes[node.scope]++;
     if (node.embedding) hasEmbeddings++;
 
-    if (node.parentIds && node.parentIds.length > 0) {
-      parentCounts.push(node.parentIds.length);
-      const parentDepth = await getNodeDepth(getNode, node, depthCache);
+    const parentIds = await getParents(node.id);
+    if (parentIds.length > 0) {
+      parentCounts.push(parentIds.length);
+      const parentDepth = await getNodeDepth(getNode, getParents, node, depthCache);
       maxDepth = Math.max(maxDepth, parentDepth);
     }
   }

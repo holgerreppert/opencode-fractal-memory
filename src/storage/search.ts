@@ -449,6 +449,7 @@ export async function searchByEmbedding(
 
 export async function getDrilldownPath(
   getNode: (id: string) => Promise<MemoryNode>,
+  getParents: (id: string) => Promise<string[]>,
   nodeId: string,
   maxDepth: number
 ): Promise<MemoryNode[]> {
@@ -464,8 +465,9 @@ export async function getDrilldownPath(
     try {
       const node = await getNode(currentId);
       path.push(node);
-      if (!node.parentIds || node.parentIds.length === 0) break;
-      currentId = node.parentIds[0] ?? null;
+      const parentIds = await getParents(currentId);
+      if (parentIds.length === 0) break;
+      currentId = parentIds[0] ?? null;
       depth++;
     } catch {
       break;

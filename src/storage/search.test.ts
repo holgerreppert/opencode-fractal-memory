@@ -1,9 +1,9 @@
 import { describe, expect, test, beforeEach } from "bun:test";
 import { Database } from "bun:sqlite";
 import { runMigrations } from "./migrations";
-import { searchByEmbedding } from "./search";
+import { searchByEmbedding, getDrilldownPath } from "./search";
 import { getHNSWIndex } from "../infrastructure/vector/hnsw-index";
-import type { MemoryScope } from "./types";
+import type { MemoryNode, MemoryScope } from "./types";
 
 function makeEmbedding(...values: number[]): number[] {
   const emb = Array.from({length: 384}).fill(0);
@@ -652,5 +652,47 @@ describe("searchByEmbedding BM25 integration", () => {
       expect(seen.has("sem-node")).toBe(true);
       expect(seen.has("epi-node")).toBe(true);
     });
+  });
+});
+
+describe("getDrilldownPath (R2 edge-backed parents)", () => {
+  function pathNode(id: string, parentIds: string[] | null): MemoryNode {
+    return {
+      id, scope: "project", label: id, content: "", summary: null, level: 0,
+      parentIds, embedding: null, createdAt: new Date(), updatedAt: new Date(),
+      importance: 0.5, accessCount: 0, lastAccessed: null, type: null,
+      category: null, supertype: null, domain: null, metadata: null,
+      sticky: false, confidence: 0, lastVerified: null, usefulnessScore: 0,
+      timesUsed: 0, timesHelpful: 0,
+    };
+  }
+
+  const nodes = [pathNode("root", null), pathNode("mid", ["root"]), pathNode("leaf", ["mid"])];
+  const getNode = async (id: string) => {
+    const n = nodes.find((x) => x.id === id);
+    if (!n) throw new Error(`Not found: ${id}`);
+    return n;
+  };
+  const getParents = async (id: string): Promise<string[]> => nodes.find((x) => x.id === id)?.parentIds ?? [];
+
+  test("climbs parents leaf → mid → root", async () => {
+    const path = await getDrilldownPath(getNode, getParents, "leaf", 10);
+    expect(path.map((n) => n.id)).toEqual(["leaf", "mid", "root"]);
+  });
+
+  test("stops at missing parent", async () => {
+    const broken = [pathNode("solo", ["ghost"])];
+    const g = async (id: string) => {
+      const n = broken.find((x) => x.id === id);
+      if (!n) throw new Error("not found");
+      return n;
+    };
+    const path = await getDrilldownPath(g, async () => ["ghost"], "solo", 5);
+    expect(path.map((n) => n.id)).toEqual(["solo"]);
+  });
+
+  test("respects maxDepth", async () => {
+    const shallow = await getDrilldownPath(getNode, getParents, "leaf", 1);
+    expect(shallow.map((n) => n.id)).toEqual(["leaf"]);
   });
 });

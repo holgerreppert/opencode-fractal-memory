@@ -13,7 +13,7 @@ import type { SearchResult, SearchFilter, BM25SearchOptions, TextSearchOptions }
 import { queryListNodes, queryListProjectNames, queryGetNodeByLabel, queryGetNodeByLabelFull, queryGetNodeByPrefix, queryGetNodesByIds, queryGetNodesByLabels, queryCreateNode, queryUpdateNode, queryDeleteNode } from "./queries/nodes";
 import { querySearchText, querySearchBM25 } from "./queries/node-search";
 import { queryStoreLinks, queryUpdateLinksForNewNode, queryGetLinks, queryDeleteLinks } from "./queries/links";
-import { replaceParentEdges, deleteEdgesForNode } from "./queries/node-edges";
+import { replaceParentEdges, deleteEdgesForNode, getParents } from "./queries/node-edges";
 import { queryCreateTemporalEdge, queryGetTemporalEdges, queryExpandWithTemporalEdges, queryDeleteTemporalEdgesForNode } from "./queries/temporal-edges";
 import { updateBM25Index, removeBM25Index } from "./queries/search-helpers";
 import { CompressionHelper, COMPRESSION_LEVELS } from "./summarization";
@@ -369,6 +369,7 @@ class SqliteMemoryStore implements MemoryStore {
     return getFractalStatsFn(
       (s) => this.listNodes(s, undefined, undefined, undefined, undefined, projectName),
       (key) => this.resolveNodeKey(key),
+      (id) => this.getParentIds(id),
       scope
     );
   }
@@ -396,8 +397,23 @@ class SqliteMemoryStore implements MemoryStore {
     }
   }
 
+  /**
+   * Edge-backed parent ids (v42 read path): kind='parent' rows of the child's
+   * own scope db, created_at order (oldest edge first — matches the cache's
+   * array order for the common single-parent case; multi-parent picks a valid
+   * chain either way). Unknown node → [] (walkers treat as root).
+   */
+  private async getParentIds(id: string): Promise<string[]> {
+    try {
+      const { db } = await resolveNodeFn((s) => this.getDb(s), this.idScopeCache, id);
+      return getParents(db, id, "parent").map((r) => r.to_id);
+    } catch {
+      return [];
+    }
+  }
+
   async retrieveFractal(id: string, maxDepth: number = 10): Promise<FractalRetrievalResult> {
-    return retrieveFractalFn((key) => this.resolveNodeKey(key), id, maxDepth);
+    return retrieveFractalFn((key) => this.resolveNodeKey(key), (pid) => this.getParentIds(pid), id, maxDepth);
   }
 
   async detectTopicBoundaries(
@@ -424,7 +440,7 @@ class SqliteMemoryStore implements MemoryStore {
     return drilldownQueryFn({
       getDb: (s) => this.getDb(s),
       searchByEmbedding: (q, limit, opts) => this.searchByEmbedding(q, limit, { ...opts, projectName }),
-      getDrilldownPath: (nodeId, maxDepth) => getDrilldownPathFn((id) => this.getNode(id), nodeId, maxDepth),
+      getDrilldownPath: (nodeId, maxDepth) => getDrilldownPathFn((id) => this.getNode(id), (pid) => this.getParentIds(pid), nodeId, maxDepth),
     }, query, maxResults, projectName);
   }
 

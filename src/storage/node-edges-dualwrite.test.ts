@@ -206,3 +206,30 @@ describe("forward-ref resolver (R1)", () => {
     expect(refs).toContainEqual({ from_id: src.id, to_id: tgt.id });
   });
 });
+
+describe("edge-backed readers (R2)", () => {
+  test("store fractal walkers read parents from node_edges — parity with the cache", async () => {
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+    await store.ensureSeed();
+
+    const parent = await store.createNode({ scope: "project", label: "r2:parent", content: "p", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const child = await store.createNode({ scope: "project", label: "r2:child", content: "c", summary: null, level: 0, parentIds: [parent.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const grand = await store.createNode({ scope: "project", label: "r2:grand", content: "g", summary: null, level: 0, parentIds: [child.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+
+    // depth + children stats via edge-backed getParents (store-bound callback)
+    const stats = await store.getFractalStats("project");
+    expect(stats.treeDepth).toBe(2);
+    expect(stats.avgChildrenPerNode).toBeGreaterThan(0);
+
+    // path climb: grand → child → parent (single-parent chains are order-identical cache vs edges)
+    const frac = await store.retrieveFractal(grand.id);
+    expect(frac.path.map((n) => n.id)).toEqual([grand.id, child.id, parent.id]);
+    expect(frac.depth).toBe(2);
+
+    // the edges the walkers consumed
+    const edges = await parentEdges(globalDbPath);
+    expect(edges).toContainEqual({ from_id: child.id, to_id: parent.id });
+    expect(edges).toContainEqual({ from_id: grand.id, to_id: child.id });
+  });
+});

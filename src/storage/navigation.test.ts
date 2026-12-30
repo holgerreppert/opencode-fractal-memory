@@ -31,16 +31,32 @@ function makeNode(overrides: Partial<MemoryNode> = {}): MemoryNode {
   };
 }
 
+/**
+ * Parents from the fixture's own parentIds — these tests cover the walkers'
+ * traversal logic (depth/cycles/path); edge truth itself is covered by
+ * node-edges-dualwrite.test.ts incl. the R2 store-parity test.
+ */
+function parentsVia(getNode: (id: string) => Promise<MemoryNode>) {
+  return async (id: string): Promise<string[]> => {
+    try {
+      const n = await getNode(id);
+      return n.parentIds ?? [];
+    } catch {
+      return [];
+    }
+  };
+}
+
 describe("getNodeDepth", () => {
   test("returns 0 for root node (no parents)", async () => {
     const node = makeNode({ id: "root", parentIds: null });
-    const depth = await getNodeDepth(async () => node, node, new Map());
+    const depth = await getNodeDepth(async () => node, parentsVia(async () => node), node, new Map());
     expect(depth).toBe(0);
   });
 
   test("returns 0 for node with empty parents array", async () => {
     const node = makeNode({ id: "root", parentIds: [] });
-    const depth = await getNodeDepth(async () => node, node, new Map());
+    const depth = await getNodeDepth(async () => node, parentsVia(async () => node), node, new Map());
     expect(depth).toBe(0);
   });
 
@@ -56,7 +72,7 @@ describe("getNodeDepth", () => {
       throw new Error(`Not found: ${id}`);
     };
 
-    const depth = await getNodeDepth(getNode, child, new Map());
+    const depth = await getNodeDepth(getNode, parentsVia(getNode), child, new Map());
     expect(depth).toBe(2);
   });
 
@@ -71,7 +87,7 @@ describe("getNodeDepth", () => {
       throw new Error(`Not found: ${id}`);
     };
 
-    const depth = await getNodeDepth(getNode, child, cache);
+    const depth = await getNodeDepth(getNode, parentsVia(getNode), child, cache);
     expect(depth).toBe(1);
     expect(cache.get("c")).toBe(1);
   });
@@ -84,7 +100,7 @@ describe("getNodeDepth", () => {
       return orphan;
     };
 
-    const depth = await getNodeDepth(getNode, orphan, new Map());
+    const depth = await getNodeDepth(getNode, parentsVia(getNode), orphan, new Map());
     expect(depth).toBe(1);
   });
 
@@ -94,7 +110,7 @@ describe("getNodeDepth", () => {
     const getNode = async () => node;
 
     const visited = new Set(["cyclic"]);
-    const depth = await getNodeDepth(getNode, node, new Map(), visited);
+    const depth = await getNodeDepth(getNode, parentsVia(getNode), node, new Map(), visited);
     expect(depth).toBe(0);
   });
 });
@@ -103,7 +119,7 @@ describe("retrieveFractal", () => {
   test("returns node and path for root", async () => {
     const node = makeNode({ id: "root", parentIds: null });
 
-    const result = await retrieveFractal(async () => node, "root");
+    const result = await retrieveFractal(async () => node, parentsVia(async () => node), "root");
 
     expect(result.node.id).toBe("root");
     expect(result.path).toHaveLength(1);
@@ -123,7 +139,7 @@ describe("retrieveFractal", () => {
       throw new Error(`Not found: ${id}`);
     };
 
-    const result = await retrieveFractal(getNode, "grandchild");
+    const result = await retrieveFractal(getNode, parentsVia(getNode), "grandchild");
 
     expect(result.path).toHaveLength(3);
     expect(result.path[0]!.id).toBe("grandchild");
@@ -140,7 +156,7 @@ describe("retrieveFractal", () => {
       return child;
     };
 
-    const result = await retrieveFractal(getNode, "child");
+    const result = await retrieveFractal(getNode, parentsVia(getNode), "child");
     expect(result.path).toHaveLength(1);
     expect(result.depth).toBe(0);
   });
@@ -157,7 +173,7 @@ describe("retrieveFractal", () => {
       throw new Error(`Not found: ${id}`);
     };
 
-    const result = await retrieveFractal(getNode, "grandchild", 1);
+    const result = await retrieveFractal(getNode, parentsVia(getNode), "grandchild", 1);
 
     expect(result.path).toHaveLength(1);
     expect(result.depth).toBe(1);
@@ -166,7 +182,7 @@ describe("retrieveFractal", () => {
   test("stops at cycle", async () => {
     const node = makeNode({ id: "cyclic", parentIds: ["cyclic"] });
 
-    const result = await retrieveFractal(async () => node, "cyclic");
+    const result = await retrieveFractal(async () => node, parentsVia(async () => node), "cyclic");
 
     expect(result.path).toHaveLength(2);
     expect(result.depth).toBe(1);
@@ -178,7 +194,7 @@ describe("getFractalStats", () => {
     const listNodes = async () => [];
     const getNode = async (id: string): Promise<MemoryNode> => { throw new Error("Not found"); };
 
-    const stats = await getFractalStats(listNodes, getNode, "project");
+    const stats = await getFractalStats(listNodes, getNode, parentsVia(getNode), "project");
 
     expect(stats.totalNodes).toBe(0);
     expect(stats.nodesPerLevel).toEqual({ 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 });
@@ -196,7 +212,7 @@ describe("getFractalStats", () => {
     const listNodes = async () => nodes;
     const getNode = async (id: string) => { throw new Error("Not found"); };
 
-    const stats = await getFractalStats(listNodes, getNode, "all");
+    const stats = await getFractalStats(listNodes, getNode, parentsVia(getNode), "all");
 
     expect(stats.totalNodes).toBe(3);
     expect(stats.nodesPerLevel[0]).toBe(2);
@@ -216,7 +232,7 @@ describe("getFractalStats", () => {
     const listNodes = async () => nodes;
     const getNode = async (id: string) => { throw new Error("Not found"); };
 
-    const stats = await getFractalStats(listNodes, getNode, "all");
+    const stats = await getFractalStats(listNodes, getNode, parentsVia(getNode), "all");
 
     expect(stats.compressionRatios[0]).toBe(2);
     expect(stats.compressionRatios[1]).toBe(0);
@@ -237,7 +253,7 @@ describe("getFractalStats", () => {
 
     const listNodes = async () => nodes;
 
-    const stats = await getFractalStats(listNodes, getNode, "all");
+    const stats = await getFractalStats(listNodes, getNode, parentsVia(getNode), "all");
 
     expect(stats.treeDepth).toBeGreaterThanOrEqual(1);
     expect(stats.avgChildrenPerNode).toBeGreaterThan(0);
