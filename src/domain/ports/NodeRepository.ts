@@ -21,7 +21,7 @@ export interface NodeRepository {
   deleteNode(id: string): Promise<void>;
   getFractalStats(scope: MemoryScope | "all", projectName?: string | undefined): Promise<FractalStats>;
   /** Batch edge-backed parent ids (v42 read path): childId → parent ids; ids without edges absent. */
-  getParentsMany(ids: string[], scope: MemoryScope): Promise<Map<string, string[]>>;
+  getParentsMany(ids: string[], scope: MemoryScope | "all"): Promise<Map<string, string[]>>;
   retrieveFractal(id: string, maxDepth?: number): Promise<FractalRetrievalResult>;
   verifyNode(id: string): Promise<MemoryNode>;
   calculateNodeConfidence(node: MemoryNode): number;

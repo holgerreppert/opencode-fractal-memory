@@ -105,11 +105,16 @@ export function createProjectHubTool(store: MemoryStore) {
         }
         if (!hub) return `No hub found for scope=${scope}. Create via project_hub(mode="set", label="${HUB_LABEL}", ...) or ensureProjectHub seeder.`;
         const all = await store.listNodes(scope, undefined, 50, 0, false, scope === "project" ? store.projectName : undefined);
-        const children = all.filter((n) => (n.parentIds ?? []).includes(hub.id) || (n.parentIds ?? []).includes(HUB_LABEL));
+        // R6: hub children from node_edges (edge truth) — one batch lookup,
+        // not per-node cache reads. Edges store resolved ids (replaceParentEdges
+        // resolves id-or-label at write; the R1 resolver backfills pending labels
+        // when the hub is created), so the old raw-label fallback is gone.
+        const parentMap = await store.getParentsMany(all.map((n) => n.id), scope);
+        const children = all.filter((n) => (parentMap.get(n.id) ?? []).includes(hub.id));
         const digest = [
           `Hub: ${hub.label} (${hub.id.slice(0, 8)}) — ${hub.content.slice(0, 200)}`,
           `Children (${children.length}):`,
-          ...children.slice(0, 15).map((c) => `- ${c.label} [${c.type}] ${c.summary ?? c.content.slice(0, 80)} keywords:${c.keywords ?? "-"} parent_ids:${(c.parentIds ?? []).join(",").slice(0, 60)}`),
+          ...children.slice(0, 15).map((c) => `- ${c.label} [${c.type}] ${c.summary ?? c.content.slice(0, 80)} keywords:${c.keywords ?? "-"} parent_ids:${(parentMap.get(c.id) ?? c.parentIds ?? []).join(",").slice(0, 60)}`),
           children.length > 15 ? `... +${children.length - 15} more (use project_hub search)` : "",
           `DOT: dot:hub-network digraph { hub -> ${children.slice(0, 8).map((c) => c.label ?? c.id.slice(0, 6)).join("; hub -> ")} }`,
         ].join("\n");

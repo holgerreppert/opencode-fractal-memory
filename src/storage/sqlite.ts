@@ -413,9 +413,11 @@ class SqliteMemoryStore implements MemoryStore {
     }
   }
 
-  async getParentsMany(ids: string[], scope: MemoryScope): Promise<Map<string, string[]>> {
+  async getParentsMany(ids: string[], scope: MemoryScope | "all"): Promise<Map<string, string[]>> {
     if (ids.length === 0) return new Map();
-    const db = await this.getDb(scope);
+    // DbProvider.getDb ignores scope (single db file per provider), so "all"
+    // needs no cross-db fan-out — pass undefined to satisfy the port type.
+    const db = await this.getDb(scope === "all" ? undefined : scope);
     return getParentsMany(db, ids, "parent");
   }
 
