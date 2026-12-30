@@ -12,7 +12,7 @@ import type { OrphanIndexPurgeResult } from "../domain/ports/MaintenanceStore";
 import type { SearchResult, SearchFilter, BM25SearchOptions, TextSearchOptions } from "../domain/ports/SearchStore";
 import { queryListNodes, queryListProjectNames, queryGetNodeByLabel, queryGetNodeByLabelFull, queryGetNodeByPrefix, queryGetNodesByIds, queryGetNodesByLabels, queryCreateNode, queryUpdateNode, queryDeleteNode } from "./queries/nodes";
 import { querySearchText, querySearchBM25 } from "./queries/node-search";
-import { queryStoreLinks, queryUpdateLinksForNewNode, queryGetLinks, queryDeleteLinks } from "./queries/links";
+import { queryStoreLinks, queryUpdateLinksForNewNode, queryDeleteLinks } from "./queries/links";
 import { replaceParentEdges, deleteEdgesForNode, getParents, getParentsMany } from "./queries/node-edges";
 import { queryCreateTemporalEdge, queryGetTemporalEdges, queryExpandWithTemporalEdges, queryDeleteTemporalEdgesForNode } from "./queries/temporal-edges";
 import { updateBM25Index, removeBM25Index } from "./queries/search-helpers";
@@ -236,16 +236,17 @@ class SqliteMemoryStore implements MemoryStore {
 
   async getLinkedNodes(scope: MemoryScope, sourceId: string): Promise<MemoryNode[]> {
     const db = await this.getDb(scope);
-    const rows = queryGetLinks(db, sourceId);
+    // R5: read kind='references' edges. memory_links rows stay as the write
+    // cache until the v44 drop; pending label rows (old target_id IS NULL
+    // filter) have no edge — identical visibility.
+    const rows = getParents(db, sourceId, "references");
 
     const linkedNodes: MemoryNode[] = [];
     for (const row of rows) {
-      if (row.target_id) {
-        try {
-          const node = await this.getNode(row.target_id);
-          linkedNodes.push(node);
-        } catch { /* Node was deleted */ }
-      }
+      try {
+        const node = await this.getNode(row.to_id);
+        linkedNodes.push(node);
+      } catch { /* Node was deleted */ }
     }
 
     return linkedNodes;

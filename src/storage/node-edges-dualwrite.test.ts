@@ -270,4 +270,25 @@ describe("edge-backed readers (R2)", () => {
     refs = await edgesByKind(globalDbPath, "references");
     expect(refs.filter((e) => e.from_id === src.id).length).toBe(0);
   });
+
+  test("getLinkedNodes reads references edges end-to-end (R5)", async () => {
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+    await store.ensureSeed();
+
+    // resolved link → visible immediately (edge written at create)
+    const tgt = await store.createNode({ scope: "project", label: "r5-tgt", content: "t", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const src = await store.createNode({ scope: "project", label: "r5-src", content: "see [[r5-tgt]]", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    expect((await store.getLinkedNodes("project", src.id)).map((n) => n.id)).toContain(tgt.id);
+
+    // pending label → invisible until the target exists (old target_id NULL parity), then appears
+    const src2 = await store.createNode({ scope: "project", label: "r5-src2", content: "see [[r5-later]]", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    expect((await store.getLinkedNodes("project", src2.id)).length).toBe(0);
+    const later = await store.createNode({ scope: "project", label: "r5-later", content: "l", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    expect((await store.getLinkedNodes("project", src2.id)).map((n) => n.id)).toContain(later.id);
+
+    // content update removing the link → invisible (edge replaced in lockstep)
+    await store.updateNode(src.id, { content: "clean" });
+    expect((await store.getLinkedNodes("project", src.id)).length).toBe(0);
+  });
 });

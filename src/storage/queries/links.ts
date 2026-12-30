@@ -60,6 +60,9 @@ export function queryUpdateLinksForNewNode(
 }
 
 export function queryGetLinks(db: Database, sourceId: string): { target_label: string; target_id: string | null }[] {
+  // REMOVED consumer (R5): getLinkedNodes reads node_edges kind='references'
+  // now. Kept until the v44 memory_links drop so the table's readers/writers
+  // leave together — see task:nm-readers-followup-2026-12-30.
   return db.query("SELECT target_label, target_id FROM memory_links WHERE source_id = ?").all(sourceId) as { target_label: string; target_id: string | null }[];
 }
 
