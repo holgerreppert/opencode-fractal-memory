@@ -101,6 +101,7 @@ describe("Synthetic retrieval quality", () => {
         if (evidenceLabels.size === 0 && entry.category !== 6) continue;
         if (evidenceLabels.size === 0) {
           const retrieved = await store.searchByEmbedding(entry.embedding, 10, {
+            scope: "all",
             queryText: entry.question,
             rerank: true,
             temporalHops: 2,
@@ -118,6 +119,7 @@ describe("Synthetic retrieval quality", () => {
         }
 
         const retrieved = await store.searchByEmbedding(entry.embedding, 10, {
+          scope: "all",
           queryText: entry.question,
           rerank: true,
           temporalHops: 2,
@@ -174,5 +176,14 @@ describe("Synthetic retrieval quality", () => {
     }
 
     expect(results.size).toBeGreaterThanOrEqual(5);
+
+    // Regression floor: since 2026-08-03 (scope isolation) this eval silently searched
+    // only the 2 global nodes (fixture is 80/82 project scope) and scored 0.0% everywhere
+    // while still passing structure-only assertions. Floors on the well-behaved categories
+    // (actuals: direct 88.9%, paraphrase 85.7%, hard_negative 92.0% HR@10) catch a repeat.
+    // temporal (23.8%) and adversarial (0% by design — unanswerable distractors) excluded.
+    expect(results.get(1)!.get(10)!.hitRate).toBeGreaterThanOrEqual(0.5);
+    expect(results.get(2)!.get(10)!.hitRate).toBeGreaterThanOrEqual(0.5);
+    expect(results.get(4)!.get(10)!.hitRate).toBeGreaterThanOrEqual(0.5);
   });
 });
