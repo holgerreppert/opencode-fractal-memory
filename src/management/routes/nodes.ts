@@ -38,7 +38,9 @@ async function handleNodes(ctx: { scope: string; url: URL }, store: MemoryStore)
   const projectName = url.searchParams.get("project_name") || undefined;
   const limit = parseInt(url.searchParams.get("limit") || "10000", 10);
   const nodes = await store.listNodes(ctx.scope as MemoryScope, undefined, limit, undefined, undefined, projectName);
-  return jsonResponse(nodes.map(mapNode));
+  // R3: serve parentIds from node_edges (edge truth), not the parent_ids JSON cache
+  const parentMap = await store.getParentsMany(nodes.map((n) => n.id), ctx.scope as MemoryScope);
+  return jsonResponse(nodes.map((n) => mapNode({ ...n, parentIds: parentMap.get(n.id) ?? null })));
 }
 
 async function handleLinks(ctx: { scope: string; url: URL }, store: MemoryStore): Promise<Response> {
@@ -46,7 +48,9 @@ async function handleLinks(ctx: { scope: string; url: URL }, store: MemoryStore)
   const projectName = url.searchParams.get("project_name") || undefined;
   const limit = parseInt(url.searchParams.get("limit") || "10000", 10);
   const nodes = await store.listNodes(ctx.scope as MemoryScope, undefined, limit, undefined, undefined, projectName);
-  return jsonResponse(extractLinks(nodes.map(mapNode)));
+  // R3: extractLinks builds parent-link pairs from parentIds — edge truth here too
+  const parentMap = await store.getParentsMany(nodes.map((n) => n.id), ctx.scope as MemoryScope);
+  return jsonResponse(extractLinks(nodes.map((n) => mapNode({ ...n, parentIds: parentMap.get(n.id) ?? null }))));
 }
 
 async function handleTemporalEdges(ctx: { scope: string; url: URL }, store: MemoryStore): Promise<Response> {

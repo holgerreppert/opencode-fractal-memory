@@ -164,6 +164,31 @@ export function getChildren(db: Database, parentId: string, kind?: EdgeKind): Ed
     : (db.query("SELECT * FROM node_edges WHERE to_id = ? ORDER BY created_at").all(parentId) as EdgeRow[]);
 }
 
+/**
+ * Batch parent lookup (API list routes — avoids N+1): one query per chunk,
+ * childId → parent ids in created_at order. Ids without edges are ABSENT from
+ * the map (callers treat absence as "no parents"). Chunks stay under SQLite's
+ * bound-variable limit; positional `?` only (module rule).
+ */
+export function getParentsMany(db: Database, childIds: string[], kind: EdgeKind = "parent"): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  if (childIds.length === 0) return out;
+  const CHUNK = 500;
+  for (let i = 0; i < childIds.length; i += CHUNK) {
+    const chunk = childIds.slice(i, i + CHUNK);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = db
+      .query(`SELECT from_id, to_id FROM node_edges WHERE kind = ? AND from_id IN (${placeholders}) ORDER BY created_at`)
+      .all(kind, ...chunk) as Array<{ from_id: string; to_id: string }>;
+    for (const row of rows) {
+      const arr = out.get(row.from_id);
+      if (arr) arr.push(row.to_id);
+      else out.set(row.from_id, [row.to_id]);
+    }
+  }
+  return out;
+}
+
 /** Remove every edge touching a node (delete hooks: manual delete, TTL prune, orphan sweep). */
 export function deleteEdgesForNode(db: Database, id: string): number {
   const res = db.run("DELETE FROM node_edges WHERE from_id = ? OR to_id = ?", [id, id]);

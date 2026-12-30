@@ -232,4 +232,25 @@ describe("edge-backed readers (R2)", () => {
     expect(edges).toContainEqual({ from_id: child.id, to_id: parent.id });
     expect(edges).toContainEqual({ from_id: grand.id, to_id: child.id });
   });
+
+  test("getParentsMany batch matches cache parents — ids without edges absent (R3)", async () => {
+    const { dir, globalDbPath } = await mkTmpDir();
+    const store = createMemoryStore(dir, globalDbPath);
+    await store.ensureSeed();
+
+    const p = await store.createNode({ scope: "project", label: "r3:p", content: "p", summary: null, level: 0, parentIds: null, embedding: null, importance: 0.5, type: "note", metadata: null });
+    const c1 = await store.createNode({ scope: "project", label: "r3:c1", content: "c1", summary: null, level: 0, parentIds: [p.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+    const c2 = await store.createNode({ scope: "project", label: "r3:c2", content: "c2", summary: null, level: 0, parentIds: [p.id], embedding: null, importance: 0.5, type: "note", metadata: null });
+
+    const map = await store.getParentsMany([p.id, c1.id, c2.id], "project");
+    expect(map.get(c1.id)).toEqual([p.id]);
+    expect(map.get(c2.id)).toEqual([p.id]);
+    expect(map.has(p.id)).toBe(false); // root: absent → route maps to null
+
+    // parity with the cache for the listed nodes (single-parent: order identical)
+    for (const id of [c1.id, c2.id]) {
+      const n = await store.getNode(id);
+      expect(map.get(id)).toEqual(n?.parentIds ?? null);
+    }
+  });
 });

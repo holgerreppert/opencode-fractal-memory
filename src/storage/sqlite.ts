@@ -13,7 +13,7 @@ import type { SearchResult, SearchFilter, BM25SearchOptions, TextSearchOptions }
 import { queryListNodes, queryListProjectNames, queryGetNodeByLabel, queryGetNodeByLabelFull, queryGetNodeByPrefix, queryGetNodesByIds, queryGetNodesByLabels, queryCreateNode, queryUpdateNode, queryDeleteNode } from "./queries/nodes";
 import { querySearchText, querySearchBM25 } from "./queries/node-search";
 import { queryStoreLinks, queryUpdateLinksForNewNode, queryGetLinks, queryDeleteLinks } from "./queries/links";
-import { replaceParentEdges, deleteEdgesForNode, getParents } from "./queries/node-edges";
+import { replaceParentEdges, deleteEdgesForNode, getParents, getParentsMany } from "./queries/node-edges";
 import { queryCreateTemporalEdge, queryGetTemporalEdges, queryExpandWithTemporalEdges, queryDeleteTemporalEdgesForNode } from "./queries/temporal-edges";
 import { updateBM25Index, removeBM25Index } from "./queries/search-helpers";
 import { CompressionHelper, COMPRESSION_LEVELS } from "./summarization";
@@ -410,6 +410,12 @@ class SqliteMemoryStore implements MemoryStore {
     } catch {
       return [];
     }
+  }
+
+  async getParentsMany(ids: string[], scope: MemoryScope): Promise<Map<string, string[]>> {
+    if (ids.length === 0) return new Map();
+    const db = await this.getDb(scope);
+    return getParentsMany(db, ids, "parent");
   }
 
   async retrieveFractal(id: string, maxDepth: number = 10): Promise<FractalRetrievalResult> {

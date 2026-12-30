@@ -20,6 +20,8 @@ export interface NodeRepository {
   updateNode(id: string, updates: { [K in keyof Pick<MemoryNode, "content" | "summary" | "level" | "parentIds" | "importance" | "type" | "category" | "supertype" | "tags" | "source" | "metadata" | "embedding" | "embeddingSegments" | "sticky" | "ttlDays" | "confidence" | "verificationCount" | "usefulnessScore" | "timesHelpful">]?: MemoryNode[K] | undefined }): Promise<void>;
   deleteNode(id: string): Promise<void>;
   getFractalStats(scope: MemoryScope | "all", projectName?: string | undefined): Promise<FractalStats>;
+  /** Batch edge-backed parent ids (v42 read path): childId → parent ids; ids without edges absent. */
+  getParentsMany(ids: string[], scope: MemoryScope): Promise<Map<string, string[]>>;
   retrieveFractal(id: string, maxDepth?: number): Promise<FractalRetrievalResult>;
   verifyNode(id: string): Promise<MemoryNode>;
   calculateNodeConfidence(node: MemoryNode): number;
