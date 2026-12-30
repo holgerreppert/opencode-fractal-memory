@@ -865,4 +865,34 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 44,
+    name: "backfill-node-source-provenance",
+    up: (db) => {
+      // plan:enforce-node-creation-invariants L3: historical rows written
+      // before the invariant was enforced (source landed NULL via
+      // `node.source ?? null`) get CLASSIFIED provenance, not a blanket label:
+      //   - consolidation artifacts (metadata.source='consolidation') -> auto_extract
+      //     (automatic extraction path — matches consolidation.ts's own stamp)
+      //   - learn-reflect children (labels ending ':analysis'/':fix') -> reflection
+      //   - everything else (memory-set writes + seeds) -> manual
+      // Idempotent by construction: only rows STILL NULL/empty are touched, and
+      // L2 (queryCreateNode throw) prevents new offenders — re-running is a no-op.
+      db.run(`
+        UPDATE memory_nodes SET source = 'auto_extract'
+        WHERE (source IS NULL OR TRIM(source) = '')
+          AND json_valid(metadata)
+          AND json_extract(metadata, '$.source') = 'consolidation'
+      `);
+      db.run(`
+        UPDATE memory_nodes SET source = 'reflection'
+        WHERE (source IS NULL OR TRIM(source) = '')
+          AND (label LIKE '%:analysis' OR label LIKE '%:fix')
+      `);
+      db.run(`
+        UPDATE memory_nodes SET source = 'manual'
+        WHERE source IS NULL OR TRIM(source) = ''
+      `);
+    },
+  },
 ];

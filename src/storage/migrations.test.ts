@@ -289,7 +289,7 @@ describe("migrations", () => {
     const db = new Database(":memory:");
     runMigrations(db);
 
-    expect(getDbVersion(db)).toBe(43);
+    expect(getDbVersion(db)).toBe(CURRENT_VERSION);
     const tables = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='node_edges'").all() as Array<{ name: string }>;
     expect(tables.length).toBe(1);
     const indexes = db.query("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='node_edges'").all() as Array<{ name: string }>;
@@ -398,5 +398,59 @@ describe("migrations", () => {
 
     expect(count1).toBe(1);
     expect(count2).toBe(count1);
+  });
+});
+
+describe("v44 backfill-node-source-provenance", () => {
+  test("classifies NULL-source rows: consolidation->auto_extract, :analysis/:fix->reflection, else->manual", () => {
+    const db = new Database(":memory:");
+    runMigrations(db);
+
+    const insert = (id: string, label: string, metadata: string | null) =>
+      db.run(
+        `INSERT INTO memory_nodes (id, scope, label, content, created_at, updated_at, metadata, source)
+         VALUES (?, 'global', ?, 'body', 1, 1, ?, NULL)`,
+        [id, label, metadata],
+      );
+    insert("v44-consolidation", "consolidated-facts", JSON.stringify({ source: "consolidation", sourceCount: 3 }));
+    insert("v44-analysis", "task:deep-dive:analysis", null);
+    insert("v44-fix", "bug:crash:fix", null);
+    insert("v44-manual", "plain-note", null);
+    insert("v44-untouched", "already-stamped", null);
+    db.run(`UPDATE memory_nodes SET source = 'web_search' WHERE id = 'v44-untouched'`);
+
+    runMigrations(db); // re-run all migrations (every open does this)
+
+    const rows = db.query(
+      `SELECT id, source FROM memory_nodes WHERE id LIKE 'v44-%' ORDER BY id`,
+    ).all() as Array<{ id: string; source: string | null }>;
+    expect(rows.map((r) => `${r.id}=${r.source}`)).toEqual([
+      "v44-analysis=reflection",
+      "v44-consolidation=auto_extract",
+      "v44-fix=reflection",
+      "v44-manual=manual",
+      "v44-untouched=web_search",
+    ]);
+
+    // invariant holds afterwards: zero NULL/empty provenance rows
+    const offenders = db.query(
+      `SELECT COUNT(*) AS c FROM memory_nodes WHERE source IS NULL OR TRIM(source) = ''`,
+    ).get() as { c: number };
+    expect(offenders.c).toBe(0);
+  });
+
+  test("idempotent: a second run does not reclassify already-stamped rows", () => {
+    const db = new Database(":memory:");
+    runMigrations(db);
+    db.run(
+      `INSERT INTO memory_nodes (id, scope, label, content, created_at, updated_at, source)
+       VALUES ('v44-idem', 'global', 'note', 'body', 1, 1, 'llm_compress')`,
+    );
+
+    runMigrations(db);
+    runMigrations(db);
+
+    const row = db.query(`SELECT source FROM memory_nodes WHERE id = 'v44-idem'`).get() as { source: string };
+    expect(row.source).toBe("llm_compress");
   });
 });
